@@ -36,31 +36,31 @@ const CATEGORIES = [
   {
     id: "c3",
     icon: "03",
-    name: "Readiness",
-    desc: "How close it is to real: data access and time to first delivery",
+    name: "Feasibility",
+    desc: "Whether we could really pull it off",
     guide:
-      "Set the plan aside. How close is this to actually happening? Do we have access to the data, and how long until a first delivery?",
+      "Could this actually be built and delivered? Think data access, the right to share it, cost, and how long it would take.",
     rubric: [
-      "1 – Pure idea, no known way to get the data",
-      "2 – Source identified, no access yet",
-      "3 – Access is realistic, months from a first delivery",
-      "4 – Access in hand, weeks from a first delivery",
-      "5 – Data in hand, could deliver a sample this week",
+      "1 – Not doable, no realistic way to get the data",
+      "2 – Major blockers: access, rights, or cost",
+      "3 – Doable, with real hurdles to clear",
+      "4 – Clearly doable, minor hurdles",
+      "5 – Could start now, nothing in the way",
     ],
   },
   {
     id: "c4",
     icon: "04",
-    name: "Completeness",
-    desc: "How fully the program is defined on paper",
+    name: "Scalability",
+    desc: "Whether it grows past a one-off dataset",
     guide:
-      "Set launch timing aside. Is every part of the program defined: what the data is, who buys it, pricing, quality, legal and compliance, delivery?",
+      "Does this grow into a repeatable program? More data over time, more buyers, recurring revenue, without the cost growing just as fast?",
     rubric: [
-      "1 – One-line idea, nothing defined",
-      "2 – Data described, buyer and pricing missing",
-      "3 – Data and buyer defined, the rest is thin",
-      "4 – Nearly every part defined, a gap or two",
-      "5 – Every part defined, nothing left to ask",
+      "1 – One-off dataset, one buyer, done",
+      "2 – Could repeat once or twice",
+      "3 – Repeatable, but every sale takes real work",
+      "4 – Grows with more data or more buyers",
+      "5 – Compounds: more valuable the bigger it gets",
     ],
   },
   {
@@ -422,7 +422,7 @@ function SadRain({ active }) {
 /* ─── TICKER (industrial signage marquee) ─────────────────────── */
 function Ticker() {
   const seg =
-    "TENKARA TALENT SHOW   //   EDITION 02   //   VIBE CODE SHOWDOWN   //   FIELD TESTED   //   ALL SYSTEMS ACTIVE   //   ";
+    "TENKARA TALENT SHOW PART 2 😈   //   DATA PROGRAMATHON   //   FIELD TESTED   //   ALL SYSTEMS ACTIVE   //   ";
   return (
     <div
       style={{
@@ -1749,27 +1749,43 @@ export default function VibeShowdown() {
               <TenkaraLogo size={30} />
             </div>
             <div style={{ marginBottom: 18 }}>
-              <TechTag>Automation Dept. · Edition 02 · Field Tested</TechTag>
+              <TechTag>Automation Dept. · Part 2 · Field Tested</TechTag>
             </div>
             <h1 style={{ ...S.title, fontSize: 92, margin: "0 0 4px", lineHeight: 0.88 }}>
               Tenkara
             </h1>
             <div
               style={{
-                display: "inline-block",
-                background: "#0011FF",
-                color: "#FFFAD0",
+                display: "flex",
+                flexWrap: "wrap",
+                justifyContent: "center",
+                margin: "4px 0 18px",
                 fontFamily: "var(--font-mono)",
                 fontWeight: 700,
                 fontSize: 26,
                 letterSpacing: 10,
                 textTransform: "uppercase",
-                padding: "8px 20px 8px 30px",
-                margin: "4px 0 18px",
-                boxShadow: "0 8px 32px rgba(0,17,255,0.4)",
               }}
             >
-              Talent&nbsp;Show
+              <div
+                style={{
+                  background: "#0011FF",
+                  color: "#FFFAD0",
+                  padding: "8px 20px 8px 30px",
+                  boxShadow: "0 8px 32px rgba(0,17,255,0.4)",
+                }}
+              >
+                Talent&nbsp;Show
+              </div>
+              <div
+                style={{
+                  background: "#FFFAD0",
+                  color: "#050505",
+                  padding: "8px 16px 8px 26px",
+                }}
+              >
+                Part&nbsp;2&nbsp;😈
+              </div>
             </div>
             <div
               style={{
@@ -2069,7 +2085,7 @@ export default function VibeShowdown() {
             <div style={{ display: "flex", justifyContent: "center", marginBottom: 14 }}>
               <TenkaraLogo size={24} />
             </div>
-            <div style={{ marginBottom: 12 }}><TechTag>Tenkara Talent Show · Edition 02</TechTag></div>
+            <div style={{ marginBottom: 12 }}><TechTag>Tenkara Talent Show · Part 2 😈</TechTag></div>
             <h1 style={{ ...S.title, fontSize: 48, margin: "0 0 8px" }}>
               Claim Your Name
             </h1>
