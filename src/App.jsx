@@ -51,16 +51,16 @@ const CATEGORIES = [
   {
     id: "c4",
     icon: "04",
-    name: "Scalability",
-    desc: "Whether it grows past a one-off dataset",
+    name: "AI Sloppiness",
+    desc: "How human-curated it is. 5 means no slop",
     guide:
-      "Does this grow into a repeatable program? More data over time, more buyers, recurring revenue, without the cost growing just as fast?",
+      "How much of this is unedited AI output? Using AI is fine. What counts is whether a human curated every part of it.",
     rubric: [
-      "1 – One-off dataset, one buyer, done",
-      "2 – Could repeat once or twice",
-      "3 – Repeatable, but every sale takes real work",
-      "4 – Grows with more data or more buyers",
-      "5 – Compounds: more valuable the bigger it gets",
+      "1 – Full of slop, vibe coded through and through",
+      "2 – Mostly slop, a few human touches",
+      "3 – Mixed: AI output with some real curation",
+      "4 – Mostly curated, a little slop left",
+      "5 – No slop: AI may be used, but it's super human curated",
     ],
   },
   {
