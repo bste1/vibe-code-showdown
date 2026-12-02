@@ -36,36 +36,21 @@ const CATEGORIES = [
   {
     id: "c3",
     icon: "03",
-    name: "Feasibility",
-    desc: "Whether we could really pull it off",
+    name: "Completeness",
+    desc: "Every part of the program is defined, end to end",
     guide:
-      "Could this actually be built and delivered? Think data access, the right to share it, cost, and how long it would take.",
+      "Is every part of the program defined: what the data is, who buys it, pricing, quality, legal and compliance, delivery?",
     rubric: [
-      "1 – Not doable, no realistic way to get the data",
-      "2 – Major blockers: access, rights, or cost",
-      "3 – Doable, with real hurdles to clear",
-      "4 – Clearly doable, minor hurdles",
-      "5 – Could start now, nothing in the way",
+      "1 – One-line idea, nothing defined",
+      "2 – Data described, buyer and pricing missing",
+      "3 – Data and buyer defined, the rest is thin",
+      "4 – Nearly every part defined, a gap or two",
+      "5 – Every part defined, nothing left to ask",
     ],
   },
   {
     id: "c4",
     icon: "04",
-    name: "AI Sloppiness",
-    desc: "Vibe-coded slop, or curated to pack a punch? 5 means no slop",
-    guide:
-      "Is this vibe-coded slop, or did you curate everything to pack a punch? Using AI is encouraged. Just don't make us the first filter for your work, and don't stuff extra filler in there.",
-    rubric: [
-      "1 – Full of slop, vibe coded through and through",
-      "2 – Mostly slop, a few human touches",
-      "3 – Mixed: some real curation, some filler",
-      "4 – Mostly curated, a little filler left",
-      "5 – No slop: every part curated to pack a punch",
-    ],
-  },
-  {
-    id: "c5",
-    icon: "05",
     name: "Importance",
     desc: "How big a problem it solves, in general and for data buyers",
     guide:
@@ -76,6 +61,21 @@ const CATEGORIES = [
       "3 – Real problem, moderate impact",
       "4 – Big problem, high value to buyers and beyond",
       "5 – Huge problem, a must-solve for buyers and beyond",
+    ],
+  },
+  {
+    id: "c5",
+    icon: "05",
+    name: "AI Sloppiness",
+    desc: "Vibe-coded slop, or curated to pack a punch? 5 means no slop",
+    guide:
+      "Is this vibe-coded slop, or did you curate everything to pack a punch? Using AI is encouraged. Just don't make us the first filter for your work, and don't stuff extra filler in there.",
+    rubric: [
+      "1 – Full of slop, vibe coded through and through",
+      "2 – Mostly slop, a few human touches",
+      "3 – Mixed: some real curation, some filler",
+      "4 – Mostly curated, a little filler left",
+      "5 – No slop: every part curated to pack a punch",
     ],
   },
 ];
