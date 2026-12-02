@@ -6,76 +6,76 @@ const CATEGORIES = [
   {
     id: "c1",
     icon: "01",
-    name: "Work Eliminator",
-    desc: "Reduces time spent on any routine task",
+    name: "Depth",
+    desc: "How far the thinking goes beyond the surface idea",
     guide:
-      "Does this app meaningfully cut down repetitive, manual, or boring work?",
+      "How deeply is the program thought through: the data itself, where it comes from, how it's collected, and why the buyer needs it?",
     rubric: [
-      "1 – Barely saves any time",
-      "2 – Minor time saver",
-      "3 – Noticeable reduction in a task",
-      "4 – Eliminates a real workflow step",
-      "5 – This thing replaces hours of work",
+      "1 – Surface-level idea, no detail",
+      "2 – Some detail, mostly hand-waving",
+      "3 – Solid thinking on the core pieces",
+      "4 – Well reasoned across source, collection, and buyer",
+      "5 – Expert-level depth, anticipates the hard questions",
     ],
   },
   {
     id: "c2",
     icon: "02",
-    name: "Ease of Use",
-    desc: "Intuitive, simple, frictionless",
+    name: "Uniqueness",
+    desc: "Data or an angle nobody else is offering",
     guide:
-      "Could anyone on the team pick this up and use it without a tutorial?",
+      "Is this data hard to get anywhere else? Would a buyer struggle to find or replicate it?",
     rubric: [
-      "1 – Confusing, unclear what to do",
-      "2 – Some friction, needs guidance",
-      "3 – Gets there, a few rough edges",
-      "4 – Pretty smooth, minor confusion",
-      "5 – Open it and just get it immediately",
+      "1 – Commodity data, widely available",
+      "2 – Slight twist on something that exists",
+      "3 – Some differentiation, could be copied",
+      "4 – Clearly differentiated, hard to replicate",
+      "5 – One of a kind, a real moat",
     ],
   },
   {
     id: "c3",
     icon: "03",
     name: "Readiness",
-    desc: "Can be used right now, delivers value immediately",
+    desc: "How soon it could be sold or delivered",
     guide:
-      "Is this production-ready today? Can you get value from it on first use?",
+      "Could this program start today? Is there a clear path to the first delivery or sale?",
     rubric: [
-      "1 – Concept only, not usable",
-      "2 – Works but needs major polish",
-      "3 – Usable with some setup",
-      "4 – Ready with minor tweaks",
-      "5 – Ship it today, zero excuses",
+      "1 – Concept only, no path to start",
+      "2 – Needs major work before launch",
+      "3 – Could start with some setup",
+      "4 – Ready with minor gaps",
+      "5 – Could pitch and deliver tomorrow",
     ],
   },
   {
     id: "c4",
     icon: "04",
     name: "Completeness",
-    desc: "Covers edge cases & good surface area",
+    desc: "Covers the whole program end to end",
     guide:
-      "Does it handle the weird stuff? Errors, edge inputs, real-world messiness?",
+      "Does the program cover everything: sourcing, quality, legal and compliance, pricing, delivery, and the buyer?",
     rubric: [
-      "1 – Happy path only, breaks easily",
-      "2 – Handles a few cases",
-      "3 – Decent coverage, some gaps",
-      "4 – Most edge cases handled well",
-      "5 – Thoughtfully covers the full surface",
+      "1 – Just an idea, most pieces missing",
+      "2 – A few pieces defined",
+      "3 – Core pieces defined, some gaps",
+      "4 – Most of the program covered",
+      "5 – Fully defined end to end",
     ],
   },
   {
     id: "c5",
     icon: "05",
     name: "Importance",
-    desc: "Quality of the problem being solved",
+    desc: "How much the buyer needs it",
     guide:
-      "Does this actually matter? Is the problem real, painful, and worth solving?",
+      "Does a frontier lab, enterprise, hedge fund, or government actually need this? Would they pay for it?",
     rubric: [
-      "1 – Solves a non-problem",
+      "1 – No one would pay for this",
       "2 – Nice to have at best",
-      "3 – Real problem, moderate impact",
-      "4 – Important problem, high value",
-      "5 – This is a must-solve for the team",
+      "3 – Real demand, moderate value",
+      "4 – High-value need for a clear buyer",
+      "5 – Must-have, buyers would compete for it",
     ],
   },
 ];
@@ -1816,7 +1816,7 @@ export default function VibeShowdown() {
                   marginBottom: 16,
                 }}
               >
-                Everyone on this list votes AND has their app judged. Voting
+                Everyone on this list votes AND has their program judged. Voting
                 order is randomized. Ben Stern (CEO) votes last.
               </p>
 
