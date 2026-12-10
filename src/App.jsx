@@ -2370,8 +2370,9 @@ export default function VibeShowdown() {
     }
     if (!allVoteRows) return false;
 
-    // Rank the people who presented. Someone on the list who never joined has
-    // no scores, and must not end up "last" and stuck with the penalty.
+    // Rank the people who presented. Someone on the list who never joined, or
+    // who was skipped before anyone scored them, has no scores and is left out:
+    // they must not end up "last" and stuck with the penalty.
     const scored = placeResults(computeResults(allVoteRows, order, CATEGORIES), NO_PODIUM);
     // A refresh mid-reveal reopens the cards that were already scratched off.
     const already = loadSaved(revealedKey(sid), [], Array.isArray);
@@ -3525,6 +3526,7 @@ export default function VibeShowdown() {
 
     const revealedCount = revealed.filter(Boolean).length;
     const isLastIdx = (i) => i === results.length - 1 && results.length > 1;
+    const leftOut = presentationOrder.filter((n) => !results.some((r) => r.name === n));
 
     // Cash places and last place count down on the whole screen, then get a
     // screen to themselves. Everyone else counts down inside their card.
@@ -3581,6 +3583,11 @@ export default function VibeShowdown() {
                   ? "THAT'S EVERYONE. NO APPEALS."
                   : `${revealedCount} OF ${results.length} REVEALED…`}
             </p>
+            {leftOut.length > 0 && (
+              <p style={{ color: "rgba(255,250,208,0.4)", margin: "8px 0 0", fontSize: 12 }}>
+                Not ranked (nobody scored them): {leftOut.join(", ")}
+              </p>
+            )}
             {!allRevealed && (
               <button
                 type="button"

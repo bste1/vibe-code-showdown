@@ -13,6 +13,9 @@ export function median(values) {
 }
 
 /**
+ * A presenter nobody scored is left out of the ranking altogether: they were
+ * skipped (left early, never pitched), and must not land in last place on 0.
+ *
  * @param voteRows   rows from the votes table for one session
  * @param presenters names to rank (the people who actually presented)
  * @param categories [{ id, icon, name }]
@@ -28,8 +31,8 @@ export function computeResults(voteRows, presenters, categories) {
     if (v.is_ceo) entry.isCeo = true;
   }
 
-  const scored = presenters.map((p) => {
-    const voters = Object.entries(index[p] || {});
+  const scored = presenters.filter((p) => index[p]).map((p) => {
+    const voters = Object.entries(index[p]);
 
     const cats = categories.map((cat) => {
       const vals = voters.map(([, e]) => e.scores[cat.id]).filter((x) => x != null);

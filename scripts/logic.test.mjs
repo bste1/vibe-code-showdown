@@ -150,6 +150,17 @@ test("the CEO pitches too: scored by everyone else, his own vote for himself ign
   assert.deepEqual(ranked[0].voterAudit.map((v) => v.name).sort(), ["Ana", "Bo"]);
 });
 
+test("a presenter nobody scored is left out instead of coming last on zero", () => {
+  const rows = [
+    ...vote("Bo", "Ana", 1, 1), ...vote("Cy", "Ana", 1, 1),
+    ...vote("Ana", "Bo", 4, 4), ...vote("Cy", "Bo", 4, 4),
+    ...vote("Gone", "Gone", 5, 5), // a vote for yourself doesn't count as being scored
+  ];
+  const ranked = computeResults(rows, ["Ana", "Gone", "Bo"], CATS);
+  assert.deepEqual(ranked.map((r) => r.name), ["Bo", "Ana"]);
+  assert.deepEqual(placeResults(ranked, []).map((r) => r.prizeRank), [1, 2]);
+});
+
 const names = (list) => list.map((r) => r.name);
 const byScore = (...list) => list.map((name) => ({ name }));
 
