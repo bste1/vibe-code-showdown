@@ -153,7 +153,9 @@ const DEFAULT_PENALTIES = {
 const NO_PODIUM = ["Sam"];
 
 const revealedKey = (sid) => `tk_revealed_${sid}`;
-const PEOPLE_KEY = "tk_people_2026_12";
+// v2: lists saved under the first key could have been overwritten with the
+// names of an older session, so those are left behind.
+const PEOPLE_KEY = "tk_people_2026_12_v2";
 const PENALTIES_KEY = "tk_penalties_2026_12";
 const PENALTIES_REV_KEY = "tk_penalties_rev";
 
@@ -163,6 +165,11 @@ function loadSaved(key, fallback, isValid) {
     if (isValid(saved)) return saved;
   } catch { /* unreadable: use the built-in list */ }
   return fallback;
+}
+
+// The setup list: the host's saved edits, or the built-in roster.
+function loadPeople() {
+  return loadSaved(PEOPLE_KEY, INITIAL_PEOPLE, (v) => Array.isArray(v) && v.length > 0 && v.every((n) => typeof n === "string"));
 }
 
 // The host's saved penalties win, except that a list saved before a later
@@ -1500,9 +1507,7 @@ function ShirtReveal() {
 export default function VibeShowdown() {
   const [phase, setPhase] = useState("loading");
   // The host's edits to the list and the penalties survive a refresh.
-  const [people, setPeople] = useState(() =>
-    loadSaved(PEOPLE_KEY, INITIAL_PEOPLE, (v) => Array.isArray(v) && v.length > 0 && v.every((n) => typeof n === "string"))
-  );
+  const [people, setPeople] = useState(loadPeople);
   const [addName, setAddName] = useState("");
   const [addError, setAddError] = useState("");
   const [penalties, setPenalties] = useState(loadPenalties);
@@ -2464,8 +2469,9 @@ export default function VibeShowdown() {
     setVoterOrder([]);
     setPresentationOrder([]);
     setCountingIdx(-1);
-    // The session's list includes the host; the setup list doesn't.
-    setPeople((prev) => prev.filter((n) => n !== CEO_NAME));
+    // Back to the setup list, not the names of the session being left: resetting
+    // out of an old session used to replace the roster with that session's people.
+    setPeople(loadPeople());
   }
 
   const ceoResetBtn = isCeo && phase !== "setup" ? (
@@ -2743,6 +2749,15 @@ export default function VibeShowdown() {
                 <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#FF6B6B", marginRight: 4, verticalAlign: "middle" }} /> = penalty assigned.
                 Double-click a name to add or edit one. Anyone still blank can be filled in on the results screen.
               </div>
+              {(people.length !== INITIAL_PEOPLE.length || people.some((n) => !INITIAL_PEOPLE.includes(n))) && (
+                <button
+                  type="button"
+                  onClick={() => setPeople(INITIAL_PEOPLE)}
+                  style={{ ...liveBtn("transparent", "rgba(255,250,208,0.6)"), marginTop: 10, fontSize: 11 }}
+                >
+                  Restore the full roster ({INITIAL_PEOPLE.length} + {CEO_NAME})
+                </button>
+              )}
               {penalties[CEO_NAME] && (
                 <div style={{ marginTop: 8, fontSize: 11, color: "rgba(255,250,208,0.4)", fontStyle: "italic" }}>
                   {CEO_NAME} is playing too. His penalty if he comes last: {penalties[CEO_NAME]}.
