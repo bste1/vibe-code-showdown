@@ -1,0 +1,117 @@
+// Timer, question queue and scoring rules. Run with: npm test
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  DEFAULT_TIMER_CFG as CFG,
+  clampDuration,
+  formatClock,
+  freshLive,
+  reduceLive,
+  remainingAt,
+  syncFromHost,
+  toBroadcast,
+} from "../src/live.js";
+import { computeResults } from "../src/scoring.js";
+
+const T0 = 1_000_000;
+const run = (live, type, now, extra) => reduceLive(live, { type, ...extra }, now, CFG);
+
+test("defaults are 3:30 to pitch and 3:00 for Q&A", () => {
+  assert.equal(formatClock(CFG.pitchMs), "3:30");
+  assert.equal(formatClock(CFG.qaMs), "3:00");
+});
+
+test("pitch counts down, stops at zero, and Q&A starts on the host's say-so", () => {
+  let live = run(freshLive(0), "startPitch", T0);
+  assert.equal(remainingAt(live, T0 + 60_000), 150_000);
+  assert.equal(remainingAt(live, T0 + 999_000), 0);
+  assert.equal(live.stage, "pitch"); // running out does not move on by itself
+  live = run(live, "startQa", T0 + 210_000);
+  assert.equal(live.stage, "qa");
+  assert.equal(remainingAt(live, T0 + 210_000), 180_000);
+});
+
+test("pause holds the clock, resume continues, +30s adds time", () => {
+  let live = run(freshLive(0), "startPitch", T0);
+  live = run(live, "pause", T0 + 10_000);
+  assert.equal(remainingAt(live, T0 + 500_000), 200_000);
+  live = run(live, "resume", T0 + 500_000);
+  assert.equal(remainingAt(live, T0 + 505_000), 195_000);
+  live = run(live, "addTime", T0 + 505_000, { ms: 30_000 });
+  assert.equal(remainingAt(live, T0 + 505_000), 225_000);
+});
+
+test("Q&A can be ended early", () => {
+  let live = run(freshLive(0), "startQa", T0);
+  live = run(live, "end", T0 + 45_000);
+  assert.equal(live.stage, "done");
+  assert.equal(live.running, false);
+  assert.equal(remainingAt(live, T0 + 50_000), 0);
+});
+
+test("hands queue in the order raised, with no duplicates", () => {
+  let live = freshLive(0);
+  live = run(live, "handUp", T0, { name: "Ana" });
+  live = run(live, "handUp", T0 + 1, { name: "Bo" });
+  const same = run(live, "handUp", T0 + 2, { name: "Ana" });
+  assert.equal(same, live); // repeat requests change nothing
+  assert.deepEqual(live.hands.map((h) => h.name), ["Ana", "Bo"]);
+});
+
+test("host can call anyone in the queue, in any order", () => {
+  let live = freshLive(0);
+  for (const name of ["Ana", "Bo", "Cy"]) live = run(live, "handUp", T0, { name });
+  live = run(live, "call", T0, { name: "Cy" });
+  assert.equal(live.speaker, "Cy");
+  assert.deepEqual(live.hands.map((h) => h.name), ["Ana", "Bo"]);
+  assert.equal(run(live, "handUp", T0, { name: "Cy" }), live); // already has the floor
+  live = run(live, "clearSpeaker", T0);
+  assert.equal(live.speaker, null);
+  live = run(live, "handDown", T0, { name: "Ana" });
+  assert.deepEqual(live.hands.map((h) => h.name), ["Bo"]);
+});
+
+test("a listener's clock matches the host's without sharing a clock", () => {
+  const host = run(freshLive(2), "startPitch", T0);
+  // Listener's clock is 5 minutes off, and the message took 120ms.
+  const skew = 300_000;
+  const sentAt = T0 + 20_000;
+  const heardAt = sentAt + 120 + skew;
+  const mine = syncFromHost(null, toBroadcast(host, CFG, sentAt), heardAt);
+  assert.equal(remainingAt(mine, heardAt), 190_000);
+  assert.equal(remainingAt(mine, heardAt + 10_000), 180_000);
+  // The next heartbeat agrees to within jitter, so the local anchor is kept.
+  const again = syncFromHost(mine, toBroadcast(host, CFG, sentAt + 2_000), heardAt + 2_090);
+  assert.equal(again.at, mine.at);
+});
+
+test("durations stay between 30 seconds and 20 minutes", () => {
+  assert.equal(clampDuration(1_000), 30_000);
+  assert.equal(clampDuration(99 * 60_000), 20 * 60_000);
+  assert.equal(clampDuration(NaN), 30_000);
+});
+
+const CATS = [{ id: "c1" }, { id: "c2" }];
+const vote = (voter, who, c1, c2, ceo = false) => [
+  { voter_name: voter, participant_name: who, category_id: "c1", score: c1, is_ceo: ceo },
+  { voter_name: voter, participant_name: who, category_id: "c2", score: c2, is_ceo: ceo },
+];
+
+test("score is the CEO's points plus the team's average", () => {
+  const rows = [...vote("Ben", "Ana", 5, 4, true), ...vote("Bo", "Ana", 3, 3), ...vote("Cy", "Ana", 4, 5)];
+  const [ana] = computeResults(rows, ["Ana"], CATS);
+  assert.equal(ana.ceoTotal, 9);
+  assert.equal(ana.teamTotal, 7.5);
+  assert.equal(ana.total, 16.5);
+});
+
+test("only presenters are ranked, and a tie goes to the CEO's pick", () => {
+  const rows = [
+    ...vote("Ben", "Ana", 3, 3, true), ...vote("Cy", "Ana", 5, 5),
+    ...vote("Ben", "Bo", 5, 5, true), ...vote("Cy", "Bo", 3, 3),
+    ...vote("Cy", "Ghost", 5, 5),
+  ];
+  const ranked = computeResults(rows, ["Ana", "Bo"], CATS);
+  assert.deepEqual(ranked.map((r) => r.name), ["Bo", "Ana"]);
+  assert.equal(ranked[0].total, ranked[1].total);
+});

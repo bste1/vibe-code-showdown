@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test scripts/logic.test.mjs",
+    "test:load": "node scripts/load-test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.97.0",

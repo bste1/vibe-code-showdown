@@ -1,5 +1,19 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { supabase, fetchAllRows, withRetry } from "./supabase";
+import { computeResults } from "./scoring";
+import {
+  ADD_TIME_MS,
+  DEFAULT_TIMER_CFG,
+  TIMER_STEP_MS,
+  clampDuration,
+  formatClock,
+  freshLive,
+  normalizeTimerCfg,
+  reduceLive,
+  remainingAt,
+  syncFromHost,
+  toBroadcast,
+} from "./live";
 
 /* ─── DATA ─────────────────────────────────────────────────────── */
 const CATEGORIES = [
@@ -26,7 +40,7 @@ const CATEGORIES = [
     guide:
       "Will this program stand out in a sea of other proposals our buyers receive?",
     rubric: [
-      "1 – Blends in, buyers have seen it a hundred times",
+      "1 – Blends in, buyers have likely seen it a hundred times",
       "2 – Slight twist on a familiar pitch",
       "3 – Some differentiation, still easy to pass over",
       "4 – Clearly stands out from the pile",
@@ -42,10 +56,10 @@ const CATEGORIES = [
       "Is every part of the program defined: what the data is, who buys it, pricing, quality, legal and compliance, delivery?",
     rubric: [
       "1 – One-line idea, nothing defined",
-      "2 – Data described, buyer and pricing missing",
-      "3 – Data and buyer defined, the rest is thin",
-      "4 – Nearly every part defined, a gap or two",
-      "5 – Every part defined, nothing left to ask",
+      "2 – Light bits and pieces of the program described, with serious holes",
+      "3 – Partially complete, not yet presentable to a buyer but digestible",
+      "4 – Mostly complete, small holes. Most edge cases covered",
+      "5 – Nearly perfect, with minor details and polishing touches remaining. Ready for buyer review",
     ],
   },
   {
@@ -152,9 +166,21 @@ const SAD_QUOTES = [
   '"The real treasure was the bugs we shipped along the way."',
 ];
 
-const WINNER_TITLES = [
-  "THE TENKARA VIP WINNER",
-];
+// Cash for the top three. Everyone else takes home the shirt.
+const PRIZES = {
+  1: { place: "First Place", amount: "$5,000", color: "#FFFAD0" },
+  2: { place: "Second Place", amount: "$2,500", color: "#2D4BFF" },
+  3: { place: "Third Place", amount: "$1,000", color: "#8FA0FF" },
+};
+const SHIRT_PRIZE = "Participation Trophy T-Shirt";
+const prizeForRank = (rank) => (PRIZES[rank] ? PRIZES[rank].amount : SHIRT_PRIZE);
+
+const TIMER_CFG_KEY = "tk_timer_cfg";
+// Database-change channels get a fresh topic every time. Reusing a topic right
+// after leaving it returns the old, closing channel, which then never joins.
+let channelSeq = 0;
+const liveKey = (sid) => `tk_live_${sid}`;
+const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 function initials(name) {
   return name
@@ -246,21 +272,27 @@ function Confetti({ active }) {
 function CountdownReveal({ onComplete, label }) {
   const [stage, setStage] = useState("label");
   const [num, setNum] = useState(3);
-  const [fizzle, setFizzle] = useState(false);
   const timerRef = useRef(null);
+  const onCompleteRef = useRef(onComplete);
 
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  });
+
+  // Runs once per mount. The parent re-renders often (polling, confetti
+  // switching off), and restarting on each render made the count jump back to 3.
   useEffect(() => {
     const seq = [
       () => setStage("counting"),
       () => setNum(3),
-      2000,
+      1300,
       () => setNum(2),
-      2000,
+      1300,
       () => setNum(1),
-      2000,
-      () => { setStage("fizzle"); setFizzle(true); },
-      1200,
-      () => onComplete(),
+      1300,
+      () => setStage("fizzle"),
+      1100,
+      () => onCompleteRef.current(),
     ];
     let i = 0;
     const next = () => {
@@ -270,14 +302,14 @@ function CountdownReveal({ onComplete, label }) {
       if (typeof step === "function") { step(); next(); }
       else { timerRef.current = setTimeout(next, step); }
     };
-    timerRef.current = setTimeout(next, 800);
+    timerRef.current = setTimeout(next, 1200);
     return () => clearTimeout(timerRef.current);
-  }, [onComplete]);
+  }, []);
 
   if (stage === "label") {
     return (
       <div style={{ padding: 60, textAlign: "center" }}>
-        <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: 4, color: "rgba(255,215,0,0.6)", textTransform: "uppercase", animation: "pulse 1.5s ease-in-out infinite" }}>{label}</div>
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: 16, fontWeight: 700, letterSpacing: 4, color: "#FFFAD0", textTransform: "uppercase", animation: "tkBlink 1.2s ease-in-out infinite" }}>{label}</div>
       </div>
     );
   }
@@ -422,7 +454,7 @@ function SadRain({ active }) {
 /* ─── TICKER (industrial signage marquee) ─────────────────────── */
 function Ticker() {
   const seg =
-    "TENKARA TALENT SHOW PART 2 😈   //   DATA PROGRAMATHON   //   FIELD TESTED   //   ALL SYSTEMS ACTIVE   //   ";
+    "TENKARA PROGRAMATHON 😈   //   DATA PROGRAMS FOR LABS, ENTERPRISES, FUNDS AND GOVERNMENTS   //   FIELD TESTED   //   ALL SYSTEMS ACTIVE   //   ";
   return (
     <div
       style={{
@@ -981,6 +1013,252 @@ function SpinWheel({ names, onComplete }) {
   );
 }
 
+/* ─── TIMER + RAISED HANDS ───────────────────────────────────── */
+function loadTimerCfg() {
+  try {
+    return normalizeTimerCfg(JSON.parse(localStorage.getItem(TIMER_CFG_KEY) || "null"));
+  } catch {
+    return { ...DEFAULT_TIMER_CFG };
+  }
+}
+
+const liveBtn = (bg = "rgba(255,250,208,0.08)", color = "#FFFAD0") => ({
+  background: bg,
+  color,
+  border: "1px solid rgba(255,250,208,0.2)",
+  borderRadius: 4,
+  padding: "9px 14px",
+  fontFamily: "var(--font-mono)",
+  fontWeight: 700,
+  fontSize: 12,
+  letterSpacing: 1,
+  textTransform: "uppercase",
+  cursor: "pointer",
+});
+
+function DurationStepper({ label, ms, onChange }) {
+  const step = { ...liveBtn(), padding: "4px 11px", fontSize: 15, lineHeight: 1 };
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, letterSpacing: 1, color: "rgba(255,250,208,0.55)", textTransform: "uppercase", minWidth: 42 }}>
+        {label}
+      </span>
+      <button type="button" aria-label={`Shorten ${label} by 15 seconds`} style={step} onClick={() => onChange(clampDuration(ms - TIMER_STEP_MS))}>−</button>
+      <span style={{ fontFamily: "var(--font-mono)", fontSize: 15, fontWeight: 700, color: "#FFFAD0", minWidth: 44, textAlign: "center" }}>
+        {formatClock(ms)}
+      </span>
+      <button type="button" aria-label={`Lengthen ${label} by 15 seconds`} style={step} onClick={() => onChange(clampDuration(ms + TIMER_STEP_MS))}>+</button>
+    </div>
+  );
+}
+
+/**
+ * Countdown clock and question queue for the current presenter. The host gets
+ * the controls; everyone else sees the same clock and can raise a hand.
+ */
+function LivePanel({ live, cfg, isHost, online, me, canRaise, handUp, onAction, onToggleHand, onCfg }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(id);
+  }, []);
+
+  const timed = live.stage === "pitch" || live.stage === "qa";
+  const left = remainingAt(live, Math.max(now, live.at || 0));
+  const timeUp = timed && left <= 0;
+  const paused = timed && !live.running && left > 0;
+  const low = timed && left > 0 && left <= 30000;
+  const shown = live.stage === "idle" ? cfg.pitchMs : timed ? left : 0;
+  const total = live.stage === "qa" ? cfg.qaMs : cfg.pitchMs;
+  const fill = live.stage === "idle" ? 100 : timed ? Math.min(100, (left / total) * 100) : 0;
+  const stale = isHost ? !online : !online || !live.heardAt || now - live.heardAt > 8000;
+
+  const stageLabel =
+    live.stage === "idle" ? "Pitch · Not started"
+    : live.stage === "pitch" ? (timeUp ? "Pitch · Time's up" : paused ? "Pitch · Paused" : "Pitch")
+    : live.stage === "qa" ? (timeUp ? "Q&A · Time's up" : paused ? "Q&A · Paused" : "Q&A")
+    : "Q&A closed";
+  const accent = timeUp ? "#FF0202" : low ? "#FF4800" : live.stage === "qa" ? "#02FF06" : "#FFFAD0";
+
+  const myPlace = live.hands.findIndex((h) => h.name === me);
+  const amSpeaker = live.speaker != null && live.speaker === me;
+  const act = (type, extra) => onAction({ type, ...extra });
+
+  return (
+    <div
+      style={{
+        background: timeUp ? "rgba(255,2,2,0.08)" : "rgba(255,250,208,0.04)",
+        border: `1px solid ${timeUp ? "rgba(255,2,2,0.6)" : "rgba(0,17,255,0.45)"}`,
+        borderRadius: 6,
+        padding: 18,
+        marginBottom: 20,
+        display: "flex",
+        flexWrap: "wrap",
+        gap: 22,
+        textAlign: "left",
+      }}
+    >
+      {/* Clock */}
+      <div style={{ flex: "1 1 260px", minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 6 }}>
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase", color: accent }}>
+            {stageLabel}
+          </span>
+          {stale && (
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: 10, letterSpacing: 1, textTransform: "uppercase", color: "#FF4800" }}>
+              {isHost ? "Offline — reconnecting" : "Reconnecting…"}
+            </span>
+          )}
+        </div>
+        <div
+          role="timer"
+          style={{
+            fontFamily: "var(--font-mono)",
+            fontWeight: 700,
+            fontSize: 64,
+            lineHeight: 1,
+            color: accent,
+            opacity: live.stage === "idle" || live.stage === "done" ? 0.45 : 1,
+            animation: timeUp ? "tkBlink 1s steps(1) infinite" : "none",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {formatClock(shown)}
+        </div>
+        <div style={{ height: 6, background: "rgba(255,255,255,0.08)", marginTop: 10, overflow: "hidden" }}>
+          <div style={{ width: `${fill}%`, height: "100%", background: accent, transition: "width 0.25s linear" }} />
+        </div>
+
+        {isHost && (
+          <div style={{ marginTop: 14 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              {live.stage === "idle" && (
+                <>
+                  <button type="button" style={liveBtn("#0011FF")} onClick={() => act("startPitch")}>Start pitch</button>
+                  <button type="button" style={liveBtn()} onClick={() => act("startQa")}>Skip to Q&amp;A</button>
+                </>
+              )}
+              {timed && (
+                <>
+                  {live.running && !timeUp && (
+                    <button type="button" style={liveBtn()} onClick={() => act("pause")}>Pause</button>
+                  )}
+                  {paused && (
+                    <button type="button" style={liveBtn("#0011FF")} onClick={() => act("resume")}>Resume</button>
+                  )}
+                  <button type="button" style={liveBtn()} onClick={() => act("addTime", { ms: ADD_TIME_MS })}>+30s</button>
+                  {live.stage === "pitch" ? (
+                    <button type="button" style={liveBtn(timeUp ? "#0011FF" : undefined)} onClick={() => act("startQa")}>Start Q&amp;A</button>
+                  ) : (
+                    <button type="button" style={liveBtn(timeUp ? "#0011FF" : undefined)} onClick={() => act("end")}>End Q&amp;A</button>
+                  )}
+                </>
+              )}
+              {live.stage === "done" && (
+                <button type="button" style={liveBtn()} onClick={() => act("startQa")}>Reopen Q&amp;A</button>
+              )}
+              {live.stage !== "idle" && (
+                <button type="button" style={liveBtn("transparent", "rgba(255,250,208,0.55)")} onClick={() => act("reset")}>Reset clock</button>
+              )}
+            </div>
+            {live.stage === "idle" && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px 22px", marginTop: 12 }}>
+                <DurationStepper label="Pitch" ms={cfg.pitchMs} onChange={(ms) => onCfg({ pitchMs: ms })} />
+                <DurationStepper label="Q&A" ms={cfg.qaMs} onChange={(ms) => onCfg({ qaMs: ms })} />
+              </div>
+            )}
+          </div>
+        )}
+        {!isHost && live.stage === "idle" && (
+          <div style={{ marginTop: 10, fontFamily: "var(--font-mono)", fontSize: 11, letterSpacing: 1, color: "rgba(255,250,208,0.4)", textTransform: "uppercase" }}>
+            {formatClock(cfg.pitchMs)} pitch, then up to {formatClock(cfg.qaMs)} of Q&amp;A
+          </div>
+        )}
+      </div>
+
+      {/* Question queue */}
+      <div style={{ flex: "1 1 240px", minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10 }}>
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase", color: "#8FA0FF" }}>
+            Questions · {live.hands.length} waiting
+          </span>
+          {isHost && (live.hands.length > 0 || live.speaker) && (
+            <button type="button" style={{ ...liveBtn("transparent", "rgba(255,250,208,0.55)"), padding: "4px 9px", fontSize: 10 }} onClick={() => act("clearHands")}>Clear</button>
+          )}
+        </div>
+
+        {live.speaker && (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, background: "#0011FF", padding: "9px 12px", borderRadius: 4, marginBottom: 8 }}>
+            <span style={{ color: "#FFFAD0", fontWeight: 700, fontSize: 14, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <span style={{ fontFamily: "var(--font-mono)", fontSize: 10, letterSpacing: 1, opacity: 0.75, marginRight: 8 }}>ASKING NOW</span>
+              {live.speaker}
+            </span>
+            {isHost && (
+              <button type="button" style={{ ...liveBtn("#FFFAD0", "#050505"), padding: "5px 10px", fontSize: 11 }} onClick={() => act("clearSpeaker")}>Done</button>
+            )}
+          </div>
+        )}
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 190, overflowY: "auto" }}>
+          {live.hands.map((h, i) => (
+            <div key={h.name} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 10px", borderRadius: 4, background: h.name === me ? "rgba(0,17,255,0.18)" : "rgba(255,255,255,0.04)", border: "1px solid rgba(255,250,208,0.1)" }}>
+              <span style={{ fontFamily: "var(--font-mono)", fontSize: 12, fontWeight: 700, color: "#8FA0FF", width: 22 }}>{i + 1}</span>
+              <span style={{ flex: 1, minWidth: 0, color: "#FFFAD0", fontSize: 14, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{h.name}</span>
+              {isHost && (
+                <>
+                  <button type="button" style={{ ...liveBtn("#0011FF"), padding: "5px 12px", fontSize: 11 }} onClick={() => act("call", { name: h.name })}>Call</button>
+                  <button type="button" aria-label={`Remove ${h.name} from the queue`} style={{ ...liveBtn("transparent", "rgba(255,250,208,0.55)"), padding: "5px 9px", fontSize: 11 }} onClick={() => act("handDown", { name: h.name })}>×</button>
+                </>
+              )}
+            </div>
+          ))}
+          {live.hands.length === 0 && !live.speaker && (
+            <div style={{ fontFamily: "var(--font-mono)", fontSize: 11, letterSpacing: 1, color: "rgba(255,250,208,0.3)", textTransform: "uppercase", padding: "6px 0" }}>
+              No hands raised
+            </div>
+          )}
+        </div>
+
+        {canRaise && (
+          <div style={{ marginTop: 12 }}>
+            <button
+              type="button"
+              onClick={onToggleHand}
+              style={{ ...liveBtn(handUp ? "#FFFAD0" : "#0011FF", handUp ? "#050505" : "#FFFAD0"), width: "100%", padding: "12px 14px", fontSize: 13 }}
+            >
+              {handUp ? "Lower hand" : "Raise hand to ask a question"}
+            </button>
+            {(amSpeaker || myPlace >= 0) && (
+              <div style={{ marginTop: 8, fontFamily: "var(--font-mono)", fontSize: 11, letterSpacing: 1, textTransform: "uppercase", color: amSpeaker ? "#02FF06" : "#8FA0FF" }}>
+                {amSpeaker ? "You're up — ask your question" : `You're number ${myPlace + 1} in line`}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ─── PARTICIPATION TROPHY SHIRT ─────────────────────────────── */
+function ShirtArt({ width = 220 }) {
+  return (
+    <svg width={width} viewBox="0 0 240 200" role="img" aria-label="Participation trophy T-shirt" style={{ display: "block", margin: "0 auto" }}>
+      <path
+        d="M82 14 L32 34 L8 80 L42 98 L58 76 L58 188 L182 188 L182 76 L198 98 L232 80 L208 34 L158 14 C150 36 90 36 82 14 Z"
+        fill="#0011FF"
+        stroke="#FFFAD0"
+        strokeWidth="3"
+        strokeLinejoin="round"
+      />
+      <path d="M82 14 C90 44 150 44 158 14" fill="none" stroke="#FFFAD0" strokeWidth="3" />
+      <text x="120" y="96" textAnchor="middle" fontFamily="var(--font-mono)" fontSize="12" fontWeight="700" letterSpacing="2" fill="#FFFAD0">PARTICIPATION</text>
+      <text x="120" y="116" textAnchor="middle" fontFamily="var(--font-mono)" fontSize="12" fontWeight="700" letterSpacing="2" fill="#FFFAD0">TROPHY</text>
+      <text x="120" y="150" textAnchor="middle" fontFamily="var(--font-mono)" fontSize="16" fontWeight="700" letterSpacing="3" fill="#FFFAD0" opacity="0.6">&gt;&gt;&gt;&gt;&gt;</text>
+    </svg>
+  );
+}
+
 /* ═══════════════════════════════════════════════════════════════
    MAIN APP — Round-based: one candidate at a time, everyone votes together
 ═══════════════════════════════════════════════════════════════ */
@@ -1011,19 +1289,36 @@ export default function VibeShowdown() {
   const [myVoteSubmitted, setMyVoteSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [voteError, setVoteError] = useState(null);
-  const [roundVoteCount, setRoundVoteCount] = useState(0);
   const [roundVotedNames, setRoundVotedNames] = useState(new Set());
-  const [totalVoters, setTotalVoters] = useState(0);
 
   const [results, setResults] = useState([]);
   const [revealed, setRevealed] = useState([]);
   const [revealingIdx, setRevealingIdx] = useState(-1);
   const [allRevealed, setAllRevealed] = useState(false);
-  const [prizePhase, setPrizePhase] = useState(0); // 0=not started, 1=show button, 2=scratching 1st, 3=revealed 1st, 4=scratching 2nd, 5=revealed 2nd, 6=scratching 3rd, 7=revealed 3rd
+  // 1 button, 2 countdown, 3 shown — for 3rd place; 3-5 for 2nd; 5-7 for 1st;
+  // then 7 teaser, 8 countdown, 9 shown for the everyone-else surprise.
+  const [prizePhase, setPrizePhase] = useState(0);
   const [confetti, setConfetti] = useState(false);
   const [unicorns, setUnicorns] = useState(false);
   const [sadRain, setSadRain] = useState(false);
   const [autoRevealing, setAutoRevealing] = useState(false);
+
+  // Pitch / Q&A timer and raised hands. The host owns this and broadcasts it.
+  const [live, setLive] = useState(() => freshLive(0));
+  const [timerCfg, setTimerCfg] = useState(loadTimerCfg);
+  const [liveOnline, setLiveOnline] = useState(false);
+  const [wantHand, setWantHand] = useState(null); // a raise/lower the host hasn't confirmed yet
+
+  const liveRef = useRef(live);
+  const timerCfgRef = useRef(timerCfg);
+  const liveChannelRef = useRef(null);
+  const liveTeardownRef = useRef(Promise.resolve());
+  const isCeoRef = useRef(false);
+  const sessionIdRef = useRef(null);
+  const roundRef = useRef(0);
+  const candidateRef = useRef(null);
+  const celebrateTimerRef = useRef(null);
+  const hostIdRef = useRef(Math.random().toString(36).slice(2));
 
   const subscriptionRef = useRef(null);
   const sessionSubRef = useRef(null);
@@ -1032,7 +1327,6 @@ export default function VibeShowdown() {
   const votePollRef = useRef(null);
   const claimsPollRef = useRef(null);
 
-  const participants = people.filter((p) => p !== CEO_NAME);
   const allVoters = [...people, ...(people.includes(CEO_NAME) ? [] : [CEO_NAME])];
   const pendingVoters = voterOrder.filter(
     (p) => !doneVoters.has(p) && !claimedVoters.has(p)
@@ -1040,7 +1334,29 @@ export default function VibeShowdown() {
 
   const currentCandidate = presentationOrder[currentRound] || null;
   const isLastRound = currentRound >= presentationOrder.length - 1;
+  // Only people who actually joined are expected to vote; a listed name that
+  // never showed up would otherwise keep "all votes in" from ever firing.
+  const expectedVoters = voterOrder.filter(
+    (p) => claimedVoters.has(p) && p !== currentCandidate
+  );
+  const totalVoters = expectedVoters.length;
+  const roundVoteCount = expectedVoters.filter((p) => roundVotedNames.has(p)).length;
   const allRoundVotesIn = totalVoters > 0 && roundVoteCount >= totalVoters;
+
+  const liveForRound = live.round === currentRound ? live : freshLive(currentRound);
+  const myHandShown =
+    !!activeVoter &&
+    (liveForRound.speaker === activeVoter ||
+      liveForRound.hands.some((h) => h.name === activeVoter));
+
+  // Keep refs current for callbacks that outlive a render (realtime handlers,
+  // intervals). Declared first so it runs before the effects below.
+  useEffect(() => {
+    isCeoRef.current = isCeo;
+    sessionIdRef.current = sessionId;
+    candidateRef.current = currentCandidate;
+    timerCfgRef.current = timerCfg;
+  });
 
   /* ── On mount: check URL for ?s=sessionId, restore voter from localStorage ── */
   useEffect(() => {
@@ -1069,65 +1385,120 @@ export default function VibeShowdown() {
   }, []);
 
   async function loadSession(sid) {
-    const { data, error } = await supabase
-      .from("sessions")
-      .select("*")
-      .eq("id", sid)
-      .single();
+    let data = null;
+    let error = null;
+    // A blip on first load shouldn't dump a participant onto the host's setup screen.
+    for (let i = 0; i < 3; i++) {
+      ({ data, error } = await supabase.from("sessions").select("*").eq("id", sid).maybeSingle());
+      if (!error) break;
+      await new Promise((r) => setTimeout(r, 600 * (i + 1)));
+    }
     if (error || !data) {
       console.error("Session not found", error);
       setIsCeo(true);
       setPhase("setup");
       return;
     }
+
+    // The browser that created the session is the host, even before it claims a name.
+    let host = false;
+    try {
+      host = JSON.parse(localStorage.getItem("vibe_ceo_session") || "null")?.sessionId === sid;
+    } catch { /* unreadable storage: treat as a participant */ }
+
+    const order = data.presentation_order || [];
+    const round = data.current_round || 0;
+    roundRef.current = round;
+    sessionIdRef.current = sid;
     setSessionId(sid);
     setPeople(data.participants);
     setVoterOrder(data.voter_order);
-    setPresentationOrder(data.presentation_order || []);
-    setCurrentRound(data.current_round || 0);
+    setPresentationOrder(order);
+    setCurrentRound(round);
     setSessionLocked(data.locked || false);
     await loadClaims(sid);
     subscribeToClaims(sid);
     subscribeToSession(sid);
 
     // Restore voter identity from localStorage
-    const saved = localStorage.getItem(`vibe_voter_${sid}`);
-    if (saved) {
-      const { voterName, isCeo: wasCeo } = JSON.parse(saved);
-      const { data: claimRows } = await supabase
-        .from("claims")
-        .select("voter_name")
-        .eq("session_id", sid)
-        .eq("voter_name", voterName);
-      if (claimRows && claimRows.length > 0) {
-        setActiveVoter(voterName);
-        if (wasCeo) setIsCeo(true);
-        // Check if already voted this round
-        if (data.presentation_order && data.presentation_order.length > 0) {
-          const currentCand = data.presentation_order[data.current_round || 0];
-          if (currentCand) {
-            const { data: myVotes } = await supabase
-              .from("votes")
-              .select("id")
-              .eq("session_id", sid)
-              .eq("voter_name", voterName)
-              .eq("participant_name", currentCand)
-              .limit(1);
-            if (myVotes && myVotes.length > 0) {
-              setMyVoteSubmitted(true);
-            }
-          }
-          setPhase("voting");
-          return;
+    let voterName = null;
+    try {
+      const saved = JSON.parse(localStorage.getItem(`vibe_voter_${sid}`) || "null");
+      if (saved?.voterName) {
+        const { data: claimRows, error: claimErr } = await supabase
+          .from("claims")
+          .select("voter_name")
+          .eq("session_id", sid)
+          .eq("voter_name", saved.voterName);
+        // If the check itself failed, trust this device rather than locking the person out.
+        if (claimErr || (claimRows && claimRows.length > 0)) {
+          voterName = saved.voterName;
+          if (saved.isCeo) host = true;
         }
       }
+    } catch { /* ignore a corrupt entry */ }
+
+    if (host) {
+      isCeoRef.current = true;
+      setIsCeo(true);
+    }
+    if (voterName) setActiveVoter(voterName);
+
+    if (data.phase === "results") {
+      if (!host) {
+        setPhase("voter-done");
+        return;
+      }
+      if (order.length > 0 && (await calculateAndReveal(sid, order))) return;
     }
 
-    if (data.presentation_order && data.presentation_order.length > 0) {
-      setPhase("login");
-    } else {
-      setPhase(data.phase || "login");
+    if (voterName && order.length > 0) {
+      const currentCand = order[round];
+      if (currentCand) {
+        const { data: myVotes } = await supabase
+          .from("votes")
+          .select("id")
+          .eq("session_id", sid)
+          .eq("voter_name", voterName)
+          .eq("participant_name", currentCand)
+          .limit(1);
+        if (myVotes && myVotes.length > 0) setMyVoteSubmitted(true);
+      }
+      setPhase("voting");
+      return;
     }
+
+    setPhase("login");
+  }
+
+  /** Apply the shared session row, from realtime or from the polling fallback. */
+  function applySessionRow(row) {
+    if (!row) return;
+    if (row.locked != null) setSessionLocked(row.locked);
+    if (row.presentation_order && row.presentation_order.length > 0) {
+      const order = row.presentation_order;
+      setPresentationOrder((prev) => (sameList(prev, order) ? prev : order));
+    }
+    // Rounds only move forward, so a late or repeated message can't wipe
+    // scores someone is in the middle of entering.
+    if (row.current_round != null && row.current_round > roundRef.current) {
+      roundRef.current = row.current_round;
+      setCurrentRound(row.current_round);
+      setMyVoteSubmitted(false);
+      setRoundScores({});
+      setVoteError(null);
+      setRoundVotedNames(new Set());
+    }
+    if (row.phase === "results" && !isCeoRef.current) setPhase("voter-done");
+  }
+
+  async function syncSession(sid) {
+    const { data } = await supabase
+      .from("sessions")
+      .select("phase, locked, current_round, presentation_order")
+      .eq("id", sid)
+      .maybeSingle();
+    if (data && sessionIdRef.current === sid) applySessionRow(data);
   }
 
   async function loadClaims(sid) {
@@ -1151,7 +1522,7 @@ export default function VibeShowdown() {
       supabase.removeChannel(subscriptionRef.current);
     }
     const channel = supabase
-      .channel(`claims-${sid}`)
+      .channel(`claims-${sid}-${++channelSeq}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "claims", filter: `session_id=eq.${sid}` },
@@ -1166,26 +1537,11 @@ export default function VibeShowdown() {
       supabase.removeChannel(sessionSubRef.current);
     }
     const channel = supabase
-      .channel(`session-${sid}`)
+      .channel(`session-${sid}-${++channelSeq}`)
       .on(
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "sessions", filter: `id=eq.${sid}` },
-        (payload) => {
-          const row = payload.new;
-          if (row.locked != null) setSessionLocked(row.locked);
-          if (row.current_round != null) {
-            setCurrentRound(row.current_round);
-            setMyVoteSubmitted(false);
-            setRoundScores({});
-            setVoteError(null);
-          }
-          if (row.presentation_order && row.presentation_order.length > 0) {
-            setPresentationOrder(row.presentation_order);
-          }
-          if (row.phase === "results") {
-            setPhase((prev) => prev !== "results" ? "voter-done" : prev);
-          }
-        }
+        (payload) => applySessionRow(payload.new)
       )
       .subscribe();
     sessionSubRef.current = channel;
@@ -1197,7 +1553,7 @@ export default function VibeShowdown() {
     }
     loadRoundVoteCount(sid, candidateName);
     const channel = supabase
-      .channel(`votes-${sid}-${candidateName}`)
+      .channel(`votes-${sid}-${++channelSeq}`)
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "votes", filter: `session_id=eq.${sid}` },
@@ -1221,10 +1577,9 @@ export default function VibeShowdown() {
       .select("voter_name")
       .eq("session_id", sid)
       .eq("participant_name", candidateName);
-    if (!data) return;
-    const uniqueVoters = new Set(data.map((v) => v.voter_name));
-    setRoundVoteCount(uniqueVoters.size);
-    setRoundVotedNames(uniqueVoters);
+    // Ignore an answer that arrives after the show has moved to the next presenter.
+    if (!data || candidateRef.current !== candidateName) return;
+    setRoundVotedNames(new Set(data.map((v) => v.voter_name)));
   }
 
   useEffect(() => {
@@ -1234,8 +1589,32 @@ export default function VibeShowdown() {
       if (votesSubRef.current) supabase.removeChannel(votesSubRef.current);
       if (votePollRef.current) clearInterval(votePollRef.current);
       if (claimsPollRef.current) clearInterval(claimsPollRef.current);
+      if (celebrateTimerRef.current) clearTimeout(celebrateTimerRef.current);
     };
   }, []);
+
+  // Fallback for the shared session row. Realtime normally delivers round
+  // changes in under a second, but a phone that slept or dropped Wi-Fi misses
+  // them; this catches it up within a few seconds and whenever it wakes.
+  useEffect(() => {
+    if (!sessionId || (phase !== "login" && phase !== "voting")) return;
+    const sid = sessionId;
+    const id = setInterval(() => {
+      if (!document.hidden) syncSession(sid);
+    }, 4000);
+    const onWake = () => {
+      if (document.hidden) return;
+      syncSession(sid);
+      loadClaims(sid);
+    };
+    document.addEventListener("visibilitychange", onWake);
+    window.addEventListener("online", onWake);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onWake);
+      window.removeEventListener("online", onWake);
+    };
+  }, [sessionId, phase]);
 
   // Polling fallback for the claim/join count during login, so the CEO sees an
   // accurate "joined" tally before locking even under a burst of 40 joins.
@@ -1259,9 +1638,8 @@ export default function VibeShowdown() {
   // When round changes or voting starts, subscribe to votes and check if already voted
   useEffect(() => {
     if (phase === "voting" && sessionId && currentCandidate) {
-      const votersForCandidate = voterOrder.filter((p) => p !== currentCandidate);
-      setTotalVoters(votersForCandidate.length);
-      subscribeToVotes(sessionId, currentCandidate);
+      const candidate = currentCandidate;
+      subscribeToVotes(sessionId, candidate);
 
       if (activeVoter) {
         supabase
@@ -1269,10 +1647,12 @@ export default function VibeShowdown() {
           .select("id")
           .eq("session_id", sessionId)
           .eq("voter_name", activeVoter)
-          .eq("participant_name", currentCandidate)
+          .eq("participant_name", candidate)
           .limit(1)
           .then(({ data }) => {
-            setMyVoteSubmitted(data && data.length > 0);
+            if (data && data.length > 0 && candidateRef.current === candidate) {
+              setMyVoteSubmitted(true);
+            }
           });
       }
 
@@ -1288,6 +1668,200 @@ export default function VibeShowdown() {
       };
     }
   }, [phase, sessionId, currentRound, currentCandidate]);
+
+  /* ── Timer + raised hands: one broadcast channel per session ── */
+  function broadcastLive() {
+    const ch = liveChannelRef.current;
+    if (!ch) return;
+    ch.send({
+      type: "broadcast",
+      event: "state",
+      payload: { ...toBroadcast(liveRef.current, timerCfgRef.current, Date.now()), hid: hostIdRef.current },
+    });
+  }
+
+  function commitLive(next) {
+    liveRef.current = next;
+    setLive(next);
+    try {
+      if (sessionIdRef.current) localStorage.setItem(liveKey(sessionIdRef.current), JSON.stringify(next));
+    } catch { /* storage full or blocked: the timer still works for this tab */ }
+    broadcastLive();
+  }
+
+  /** Host only: apply a timer or queue action and tell everyone. */
+  function hostApply(action) {
+    if (!isCeoRef.current) return;
+    const next = reduceLive(liveRef.current, action, Date.now(), timerCfgRef.current);
+    if (next !== liveRef.current) commitLive(next);
+  }
+
+  function updateTimerCfg(patch) {
+    const next = normalizeTimerCfg({ ...timerCfgRef.current, ...patch });
+    timerCfgRef.current = next;
+    setTimerCfg(next);
+    try {
+      localStorage.setItem(TIMER_CFG_KEY, JSON.stringify(next));
+    } catch { /* not saved for next time; still applies now */ }
+    // Counts as a host action, so a second host tab picks it up instead of overriding it.
+    commitLive({ ...liveRef.current, v: liveRef.current.v + 1 });
+  }
+
+  function toggleHand() {
+    setWantHand((pending) => !(pending ?? myHandShown));
+  }
+
+  useEffect(() => {
+    if (!sessionId || phase !== "voting") return;
+    const sid = sessionId;
+    let closed = false;
+    let lastOpen = 0;
+
+    if (isCeo) {
+      // A host refresh picks the clock and queue back up where they were.
+      try {
+        const saved = JSON.parse(localStorage.getItem(liveKey(sid)) || "null");
+        if (saved && typeof saved.round === "number" && Array.isArray(saved.hands)) {
+          liveRef.current = saved;
+          setLive(saved);
+        }
+      } catch { /* start clean */ }
+    }
+
+    const close = () => {
+      const ch = liveChannelRef.current;
+      liveChannelRef.current = null;
+      if (!ch) return;
+      liveTeardownRef.current = liveTeardownRef.current
+        .then(() => supabase.removeChannel(ch))
+        .catch(() => {});
+    };
+
+    const open = async () => {
+      lastOpen = Date.now();
+      // Asking for a topic that is still being left hands back the dying
+      // channel, so wait for any previous one to finish closing.
+      await liveTeardownRef.current;
+      if (closed || liveChannelRef.current) return;
+      const ch = supabase.channel(`live-${sid}`, { config: { broadcast: { self: false } } });
+      liveChannelRef.current = ch;
+      ch.on("broadcast", { event: "state" }, ({ payload }) => {
+        if (!payload) return;
+        if (isCeoRef.current) {
+          // The host has this session open in a second tab or window. Follow
+          // whichever one acted last, so two copies never fight over the clock
+          // everyone else is watching.
+          const mine = liveRef.current;
+          const theirsIsNewer =
+            payload.round > mine.round ||
+            (payload.round === mine.round &&
+              (payload.v > mine.v || (payload.v === mine.v && payload.hid > hostIdRef.current)));
+          if (!theirsIsNewer) return;
+          const cfg = normalizeTimerCfg(payload);
+          timerCfgRef.current = cfg;
+          setTimerCfg(cfg);
+        }
+        const next = syncFromHost(liveRef.current, payload, Date.now());
+        liveRef.current = next;
+        setLive(next);
+      });
+      ch.on("broadcast", { event: "hand" }, ({ payload }) => {
+        if (!isCeoRef.current || !payload?.name) return;
+        if (payload.round !== liveRef.current.round) return;
+        hostApply({ type: payload.up ? "handUp" : "handDown", name: payload.name });
+      });
+      ch.on("broadcast", { event: "hello" }, () => {
+        if (isCeoRef.current) broadcastLive();
+      });
+      ch.subscribe((status) => {
+        if (closed || liveChannelRef.current !== ch) return;
+        const ok = status === "SUBSCRIBED";
+        setLiveOnline(ok);
+        if (!ok) return;
+        if (isCeoRef.current) broadcastLive();
+        else ch.send({ type: "broadcast", event: "hello", payload: {} });
+      });
+    };
+    open();
+
+    // Host heartbeat: latecomers and anyone who missed a message are back in
+    // step within two seconds. Also reopens a channel that gave up rejoining.
+    const beat = setInterval(() => {
+      const ch = liveChannelRef.current;
+      if (ch && ch.state === "joined") {
+        setLiveOnline(true);
+        if (isCeoRef.current) broadcastLive();
+        return;
+      }
+      setLiveOnline(false);
+      if (isCeoRef.current && ch) broadcastLive(); // falls back to HTTP while the socket is down
+      if (Date.now() - lastOpen > 15000) {
+        close();
+        open();
+      }
+    }, 2000);
+
+    return () => {
+      closed = true;
+      clearInterval(beat);
+      close();
+      setLiveOnline(false);
+    };
+  }, [sessionId, isCeo, phase === "voting"]);
+
+  // Host: a new presenter starts with a fresh clock and an empty queue.
+  useEffect(() => {
+    if (!isCeo || phase !== "voting" || !sessionId) return;
+    if (liveRef.current.round !== currentRound) {
+      commitLive({ ...freshLive(currentRound), v: liveRef.current.v + 1 });
+    }
+  }, [isCeo, phase, sessionId, currentRound]);
+
+  // Participant: keep asking until the host's queue shows the change, so a
+  // dropped message can't lose a raised hand.
+  useEffect(() => {
+    if (wantHand === null) return;
+    if (wantHand === myHandShown) {
+      setWantHand(null);
+      return;
+    }
+    if (phase !== "voting" || !activeVoter) return;
+    const send = () => {
+      const ch = liveChannelRef.current;
+      if (!ch) return;
+      ch.send({
+        type: "broadcast",
+        event: "hand",
+        payload: { name: activeVoter, up: wantHand, round: currentRound },
+      });
+    };
+    send();
+    const id = setInterval(send, 1500);
+    return () => clearInterval(id);
+  }, [wantHand, myHandShown, phase, activeVoter, currentRound]);
+
+  useEffect(() => {
+    setWantHand(null);
+  }, [currentRound]);
+
+  // Keep the prize being revealed in the middle of the screen.
+  useEffect(() => {
+    if (phase !== "prizes") return;
+    const idx = prizePhase >= 7 ? 3 : Math.max(0, Math.floor((prizePhase - 1) / 2));
+    const el = document.getElementById(`prize-card-${idx}`);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [phase, prizePhase]);
+
+  /** Confetti for `ms`. One shared timer, so overlapping calls extend instead of cutting short. */
+  function celebrate(ms, big = false) {
+    setConfetti(true);
+    if (big) setUnicorns(true);
+    if (celebrateTimerRef.current) clearTimeout(celebrateTimerRef.current);
+    celebrateTimerRef.current = setTimeout(() => {
+      setConfetti(false);
+      setUnicorns(false);
+    }, ms);
+  }
 
   /* ── CEO: Start the show ── */
   async function startShow() {
@@ -1314,6 +1888,11 @@ export default function VibeShowdown() {
       return;
     }
     const sid = data.id;
+    sessionIdRef.current = sid;
+    roundRef.current = 0;
+    isCeoRef.current = true;
+    liveRef.current = freshLive(0);
+    setLive(liveRef.current);
     setSessionId(sid);
     setIsCeo(true);
     setCurrentRound(0);
@@ -1329,11 +1908,24 @@ export default function VibeShowdown() {
 
   async function lockNamesAndRevealPrizes() {
     if (!sessionId) return;
-    await supabase
-      .from("sessions")
-      .update({ locked: true })
-      .eq("id", sessionId);
+    const { error } = await withRetry(() =>
+      supabase.from("sessions").update({ locked: true }).eq("id", sessionId)
+    );
+    if (error) {
+      alert("Couldn't lock the names. Check your connection and try again.");
+      return;
+    }
     setSessionLocked(true);
+    setPrizePhase(1);
+    setPhase("prizes");
+  }
+
+  // After a host refresh mid-intro: names are already locked, so pick up from here.
+  function resumeIntro(toWheel) {
+    if (toWheel) {
+      setPhase("spin");
+      return;
+    }
     setPrizePhase(1);
     setPhase("prizes");
   }
@@ -1347,12 +1939,17 @@ export default function VibeShowdown() {
     setCurrentRound(0);
     setMyVoteSubmitted(false);
     setRoundScores({});
-    setRoundVoteCount(0);
     setRoundVotedNames(new Set());
-    await supabase
-      .from("sessions")
-      .update({ presentation_order: orderedNames, current_round: 0, phase: "voting" })
-      .eq("id", sessionId);
+    roundRef.current = 0;
+    const { error } = await withRetry(() =>
+      supabase
+        .from("sessions")
+        .update({ presentation_order: orderedNames, current_round: 0, phase: "voting" })
+        .eq("id", sessionId)
+    );
+    if (error) {
+      alert("Couldn't share the presentation order. Check your connection, then use Reset if voters stay on the waiting screen.");
+    }
     setPhase("voting");
   }
 
@@ -1418,20 +2015,26 @@ export default function VibeShowdown() {
     setVoteError(null);
 
     // Retry on transient failures so votes don't silently vanish under load.
+    // ignoreDuplicates makes a retry safe: if the first attempt was saved but
+    // its reply got lost, the repeat is a no-op. (Without it the repeat is an
+    // update, which the database refuses, and the voter saw a false failure.)
     const { error } = await withRetry(() =>
       supabase.from("votes").upsert(rows, {
         onConflict: "session_id,voter_name,participant_name,category_id",
+        ignoreDuplicates: true,
       })
     );
 
+    setSubmitting(false);
+    // The host moved on while this was in flight: don't mark the new presenter as voted.
+    if (candidateRef.current !== candidate) return;
+
     if (error) {
       console.error("Vote write failed", error);
-      setSubmitting(false);
       setVoteError("Your vote didn't go through. Tap to try again.");
       return;
     }
 
-    setSubmitting(false);
     setMyVoteSubmitted(true);
     setRoundScores({});
   }
@@ -1439,93 +2042,44 @@ export default function VibeShowdown() {
   async function advanceRound() {
     if (!sessionId) return;
     const nextRound = currentRound + 1;
-    await supabase
-      .from("sessions")
-      .update({ current_round: nextRound })
-      .eq("id", sessionId);
+    const { error } = await withRetry(() =>
+      supabase.from("sessions").update({ current_round: nextRound }).eq("id", sessionId)
+    );
+    if (error) {
+      alert("Couldn't move to the next presenter. Check your connection and try again.");
+      return;
+    }
+    roundRef.current = nextRound;
     setCurrentRound(nextRound);
     setMyVoteSubmitted(false);
     setRoundScores({});
-    setRoundVoteCount(0);
+    setVoteError(null);
     setRoundVotedNames(new Set());
   }
 
-  async function calculateAndReveal() {
+  /** Tally every vote and open the results screen. Returns false if the votes couldn't be loaded. */
+  async function calculateAndReveal(sid = sessionId, order = presentationOrder) {
     let allVoteRows;
     try {
       // Page past the 1000-row cap so large sessions tally every vote.
-      allVoteRows = await fetchAllRows("votes", (q) =>
-        q.eq("session_id", sessionId)
-      );
+      allVoteRows = await fetchAllRows("votes", (q) => q.eq("session_id", sid));
     } catch (e) {
       console.error("Failed to load votes for results", e);
       alert("Couldn't load all votes — check your connection and try again.");
-      return;
+      return false;
     }
+    if (!allVoteRows) return false;
 
-    if (!allVoteRows) return;
-
-    // Index every row once: O(N) instead of nested find/filter scans.
-    // At 40 voters (~7,800 rows) the naive version did tens of millions of
-    // comparisons and could freeze the CEO screen on reveal.
-    const ceoIndex = {}; // participant -> { catId: score }
-    const teamIndex = {}; // participant -> { voter -> { catId: score } }
-    for (const v of allVoteRows) {
-      if (v.is_ceo) {
-        (ceoIndex[v.participant_name] ||= {})[v.category_id] = v.score;
-      } else {
-        const byVoter = (teamIndex[v.participant_name] ||= {});
-        (byVoter[v.voter_name] ||= {})[v.category_id] = v.score;
-      }
-    }
-
-    const scored = participants.map((p) => {
-      const ceoForP = ceoIndex[p] || {};
-      const ceoTotal = CATEGORIES.reduce((s, c) => s + (ceoForP[c.id] || 0), 0);
-
-      const voterMap = teamIndex[p] || {};
-      const voterNames = Object.keys(voterMap);
-
-      const catMeans = CATEGORIES.map((cat) => {
-        const vals = voterNames
-          .map((vn) => voterMap[vn][cat.id])
-          .filter((v) => v != null);
-        if (!vals.length) return 0;
-        return vals.reduce((a, b) => a + b, 0) / vals.length;
-      });
-      const teamRaw = catMeans.reduce((a, b) => a + b, 0);
-
-      const voterAudit = voterNames.map((vn) => {
-        const scores = {};
-        let total = 0;
-        CATEGORIES.forEach((cat) => {
-          const sc = voterMap[vn][cat.id] || 0;
-          scores[cat.id] = sc;
-          total += sc;
-        });
-        return { name: vn, scores, total };
-      });
-
-      return {
-        name: p,
-        ceoTotal: Math.round(ceoTotal * 10) / 10,
-        teamTotal: Math.round(teamRaw * 10) / 10,
-        total: Math.round((ceoTotal + teamRaw) * 10) / 10,
-        catBreakdown: CATEGORIES.map((cat, i) => ({
-          id: cat.id, icon: cat.icon, name: cat.name,
-          ceo: ceoForP[cat.id] || 0,
-          team: Math.round(catMeans[i] * 10) / 10,
-        })),
-        voterAudit,
-        ceoBreakdown: ceoForP,
-      };
-    });
-    scored.sort((a, b) => b.total - a.total);
+    // Rank the people who presented. Someone on the list who never joined has
+    // no scores, and must not end up "last" and stuck with the penalty.
+    const scored = computeResults(allVoteRows, order, CATEGORIES);
     setResults(scored);
     setRevealed(Array(scored.length).fill(false));
     setRevealingIdx(-1);
+    setAllRevealed(false);
     setPhase("results");
-    await supabase.from("sessions").update({ phase: "results" }).eq("id", sessionId);
+    await supabase.from("sessions").update({ phase: "results" }).eq("id", sid);
+    return true;
   }
 
   function revealSlot(idx) {
@@ -1534,36 +2088,22 @@ export default function VibeShowdown() {
       next[idx] = true;
       return next;
     });
-    const isLast = idx === results.length - 1;
-    const isFirst = idx === 0;
-    if (isLast) {
+    if (idx === results.length - 1 && results.length > 1) {
       setSadRain(true);
       setTimeout(() => setSadRain(false), 4000);
     }
-    if (isFirst) {
-      setConfetti(true);
-      setUnicorns(true);
-      setTimeout(() => {
-        setConfetti(false);
-        setUnicorns(false);
-      }, 7000);
-    }
+    if (idx === 0) celebrate(7000, true);
+    else if (PRIZES[idx + 1]) celebrate(3500);
     const allNowRevealed = revealed.every((r, i) => (i === idx ? true : r));
     if (allNowRevealed) {
       setAllRevealed(true);
-      setConfetti(true);
-      setUnicorns(true);
-      setTimeout(() => {
-        setConfetti(false);
-        setUnicorns(false);
-      }, 7000);
+      celebrate(7000, true);
     }
   }
 
   function triggerAutoReveal() {
     setAutoRevealing(true);
     const total = results.length;
-    let i = total - 1;
     const revealOne = (idx) => {
       setTimeout(
         () => {
@@ -1574,18 +2114,13 @@ export default function VibeShowdown() {
           } else {
             setAllRevealed(true);
             setAutoRevealing(false);
-            setConfetti(true);
-            setUnicorns(true);
-            setTimeout(() => {
-              setConfetti(false);
-              setUnicorns(false);
-            }, 7000);
+            celebrate(7000, true);
           }
         },
         idx === total - 1 ? 500 : 2000
       );
     };
-    revealOne(i);
+    revealOne(total - 1);
   }
 
   /* ── Current round voting state ── */
@@ -1598,7 +2133,16 @@ export default function VibeShowdown() {
     if (sessionSubRef.current) supabase.removeChannel(sessionSubRef.current);
     if (votesSubRef.current) supabase.removeChannel(votesSubRef.current);
     localStorage.removeItem("vibe_ceo_session");
-    if (sessionId) localStorage.removeItem(`vibe_voter_${sessionId}`);
+    if (sessionId) {
+      localStorage.removeItem(`vibe_voter_${sessionId}`);
+      localStorage.removeItem(liveKey(sessionId));
+    }
+    sessionIdRef.current = null;
+    roundRef.current = 0;
+    liveRef.current = freshLive(0);
+    setLive(liveRef.current);
+    setWantHand(null);
+    setPrizePhase(0);
     setSessionId(null);
     setActiveVoter(null);
     setIsCeo(true);
@@ -1612,7 +2156,6 @@ export default function VibeShowdown() {
     setCurrentRound(0);
     setRoundScores({});
     setMyVoteSubmitted(false);
-    setRoundVoteCount(0);
     setRoundVotedNames(new Set());
     setResults([]);
     setRevealed([]);
@@ -1749,7 +2292,7 @@ export default function VibeShowdown() {
               <TenkaraLogo size={30} />
             </div>
             <div style={{ marginBottom: 18 }}>
-              <TechTag>Automation Dept. · Part 2 · Field Tested</TechTag>
+              <TechTag>Talent Show Part 2 · Field Tested</TechTag>
             </div>
             <h1 style={{ ...S.title, fontSize: 92, margin: "0 0 4px", lineHeight: 0.88 }}>
               Tenkara
@@ -1775,16 +2318,17 @@ export default function VibeShowdown() {
                   boxShadow: "0 8px 32px rgba(0,17,255,0.4)",
                 }}
               >
-                Talent&nbsp;Show
+                Programathon
               </div>
               <div
                 style={{
                   background: "#FFFAD0",
                   color: "#050505",
-                  padding: "8px 16px 8px 26px",
+                  padding: "8px 18px",
+                  letterSpacing: 0,
                 }}
               >
-                Part&nbsp;2&nbsp;😈
+                😈
               </div>
             </div>
             <div
@@ -1808,7 +2352,7 @@ export default function VibeShowdown() {
                 letterSpacing: 2,
               }}
             >
-              FIELD-TESTED JUDGING — FIVE CATEGORIES — ONE WINNER
+              FIELD-TESTED JUDGING — FIVE CATEGORIES — 50 POINTS
             </p>
           </div>
 
@@ -2037,6 +2581,15 @@ export default function VibeShowdown() {
             </div>
           </div>
 
+          <div style={{ ...S.card(), marginTop: 28, display: "flex", alignItems: "center", flexWrap: "wrap", gap: "12px 28px" }}>
+            <span style={{ ...S.label, marginBottom: 0 }}>Timer</span>
+            <DurationStepper label="Pitch" ms={timerCfg.pitchMs} onChange={(ms) => updateTimerCfg({ pitchMs: ms })} />
+            <DurationStepper label="Q&A" ms={timerCfg.qaMs} onChange={(ms) => updateTimerCfg({ qaMs: ms })} />
+            <span style={{ color: "rgba(255,250,208,0.45)", fontSize: 12 }}>
+              You start each clock yourself, and can change these between presenters.
+            </span>
+          </div>
+
           <div style={{ textAlign: "center", marginTop: 32 }}>
             <button
               onClick={startShow}
@@ -2072,6 +2625,7 @@ export default function VibeShowdown() {
     const claimedCount = claimedVoters.size;
     const ceoHasClaimed = isCeo && activeVoter != null;
     const canLock = ceoHasClaimed && claimedCount >= 2 && !sessionLocked;
+    const canResume = isCeo && sessionLocked && presentationOrder.length === 0;
 
     return (
       <div style={S.root}>
@@ -2085,7 +2639,7 @@ export default function VibeShowdown() {
             <div style={{ display: "flex", justifyContent: "center", marginBottom: 14 }}>
               <TenkaraLogo size={24} />
             </div>
-            <div style={{ marginBottom: 12 }}><TechTag>Tenkara Talent Show · Part 2 😈</TechTag></div>
+            <div style={{ marginBottom: 12 }}><TechTag>Tenkara Programathon 😈</TechTag></div>
             <h1 style={{ ...S.title, fontSize: 48, margin: "0 0 8px" }}>
               Claim Your Name
             </h1>
@@ -2179,6 +2733,17 @@ export default function VibeShowdown() {
             </div>
           )}
 
+          {canResume && (
+            <div style={{ textAlign: "center", marginTop: 20, display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
+              <button onClick={() => resumeIntro(false)} style={{ ...S.btn(), fontSize: 16, padding: "16px 36px" }}>
+                Continue to Prizes
+              </button>
+              <button onClick={() => resumeIntro(true)} style={{ ...S.btn("rgba(255,250,208,0.08)"), fontSize: 16, padding: "16px 36px" }}>
+                Skip to the Wheel
+              </button>
+            </div>
+          )}
+
           {/* CEO Lock & Reveal Prizes button */}
           {canLock && (
             <div style={{ textAlign: "center", marginTop: 20 }}>
@@ -2194,11 +2759,27 @@ export default function VibeShowdown() {
   }
 
   /* ═══════════════════════════════════════════════════════════════
-     PHASE: PRIZES — Reveal prizes before spinning (CEO scratches)
+     PHASE: PRIZES — Host reveals what's on the line, third place up to first,
+     then the surprise for everyone else
   ═══════════════════════════════════════════════════════════════ */
   if (phase === "prizes") {
-    const cardBase = { borderRadius: 24, overflow: "hidden", backdropFilter: "blur(12px)" };
-    const iconBox = (bg) => ({ width: 56, height: 56, borderRadius: 16, background: bg, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 10px" });
+    const steps = [
+      { rank: 3, cta: "Reveal third place prize", label: "Third place takes home…" },
+      { rank: 2, cta: "Reveal second place prize", label: "Second place takes home…" },
+      { rank: 1, cta: "Reveal the grand prize", label: "And first place wins…" },
+    ];
+    const card = (lit, color) => ({
+      borderRadius: 6,
+      padding: 28,
+      textAlign: "center",
+      border: `1px solid ${lit ? color : "rgba(0,17,255,0.45)"}`,
+      background: lit ? "rgba(255,250,208,0.05)" : "rgba(255,250,208,0.03)",
+      boxShadow: lit ? `0 0 40px ${color}40` : "none",
+      animation: "bounceIn 0.6s ease",
+      transition: "border-color 0.4s, box-shadow 0.4s",
+    });
+    const tag = { fontFamily: "var(--font-mono)", fontSize: 12, fontWeight: 700, letterSpacing: 4, textTransform: "uppercase", marginBottom: 16 };
+    const cta = { ...S.btn(), fontSize: 18, padding: "18px 44px", animation: "pulse 2s ease-in-out infinite", boxShadow: "0 8px 40px rgba(0,17,255,0.45)" };
 
     return (
       <div style={S.root}>
@@ -2208,179 +2789,91 @@ export default function VibeShowdown() {
         <UnicornCelebration active={unicorns} />
         <div style={S.page}>
           <div style={{ textAlign: "center", marginBottom: 36 }}>
-            <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: 4, color: "rgba(255,215,0,0.5)", textTransform: "uppercase", marginBottom: 8 }}>TENKARA AI VIBE CODE SHOWDOWN</div>
-            <h1 style={{ ...S.title, fontSize: 40, margin: 0 }}>
-              WHAT YOU'RE PLAYING FOR
-            </h1>
-            <p style={{ color: "rgba(255,255,255,0.4)", fontSize: 15, margin: "8px 0 0" }}>
-              Three prizes. Three reveals. Let's see what's on the line.
+            <div style={{ marginBottom: 14 }}><TechTag>Tenkara Programathon 😈</TechTag></div>
+            <h1 style={{ ...S.title, fontSize: 52, margin: 0 }}>What You're Playing For</h1>
+            <p style={{ color: "rgba(255,250,208,0.45)", fontSize: 13, margin: "10px 0 0", fontFamily: "var(--font-mono)", letterSpacing: 1 }}>
+              THREE CASH PRIZES. THIRD PLACE FIRST.
             </p>
           </div>
 
-          <div style={{ maxWidth: 740, margin: "0 auto", display: "flex", flexDirection: "column", gap: 28 }}>
-
-            {/* ════════ FIRST PLACE ════════ */}
-            <div style={{ ...cardBase, border: `2px solid ${prizePhase >= 3 ? "rgba(255,215,0,0.7)" : "rgba(255,215,0,0.2)"}`, background: prizePhase >= 3 ? "rgba(255,215,0,0.06)" : "rgba(255,255,255,0.03)", animation: prizePhase >= 3 ? "prizeGlow 3s ease-in-out infinite" : "none" }}>
-              <div style={{ padding: 28, textAlign: "center" }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, marginBottom: 16 }}>
-                  <div style={{ width: 40, height: 2, background: "linear-gradient(90deg, transparent, rgba(255,215,0,0.5))" }} />
-                  <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: 4, color: "rgba(255,215,0,0.6)", textTransform: "uppercase" }}>FIRST PLACE</span>
-                  <div style={{ width: 40, height: 2, background: "linear-gradient(90deg, rgba(255,215,0,0.5), transparent)" }} />
+          <div style={{ maxWidth: 740, margin: "0 auto", display: "flex", flexDirection: "column", gap: 24 }}>
+            {steps.map((step, i) => {
+              const start = 1 + i * 2; // button, then countdown, then shown
+              if (prizePhase < start) return null;
+              const prize = PRIZES[step.rank];
+              const shown = prizePhase >= start + 2;
+              return (
+                <div key={step.rank} id={`prize-card-${i}`} style={card(shown, prize.color)}>
+                  <div style={{ ...tag, color: shown ? prize.color : "rgba(255,250,208,0.5)" }}>{prize.place}</div>
+                  {prizePhase === start && (
+                    <button onClick={() => setPrizePhase(start + 1)} style={cta}>{step.cta}</button>
+                  )}
+                  {prizePhase === start + 1 && (
+                    <CountdownReveal
+                      key={step.rank}
+                      label={step.label}
+                      onComplete={() => {
+                        setPrizePhase(start + 2);
+                        celebrate(step.rank === 1 ? 9000 : 4500, step.rank === 1);
+                      }}
+                    />
+                  )}
+                  {shown && (
+                    <div style={{ animation: "bounceIn 0.8s ease" }}>
+                      <div style={{ fontFamily: "var(--font-display)", fontWeight: 500, fontSize: step.rank === 1 ? 120 : 84, lineHeight: 1, letterSpacing: "-2px", color: "#FFFAD0" }}>
+                        {prize.amount}
+                      </div>
+                      <div style={{ marginTop: 12, fontFamily: "var(--font-mono)", fontSize: 12, letterSpacing: 3, color: "rgba(255,250,208,0.5)", textTransform: "uppercase" }}>
+                        Cash
+                      </div>
+                    </div>
+                  )}
                 </div>
+              );
+            })}
 
-                {prizePhase === 1 && isCeo && (
-                  <button onClick={() => setPrizePhase(2)} style={{ ...S.btn("linear-gradient(135deg, #FFD700, #b8860b, #FFD700)","#000"), fontSize: 20, padding: "20px 56px", animation: "pulse 2s ease-in-out infinite", boxShadow: "0 8px 48px rgba(255,215,0,0.4)", letterSpacing: 2 }}>
-                    REVEAL GRAND PRIZE
-                  </button>
+            {/* The surprise: everyone else wins too */}
+            {prizePhase >= 7 && (
+              <div id="prize-card-3" style={card(prizePhase >= 9, "#02FF06")}>
+                <div style={{ ...tag, color: "#02FF06" }}>One more thing</div>
+                {prizePhase === 7 && (
+                  <>
+                    <div style={{ ...S.title, fontSize: 40, marginBottom: 10 }}>Surprise. Everyone is a winner.</div>
+                    <p style={{ color: "rgba(255,250,208,0.55)", fontSize: 15, margin: "0 0 22px" }}>
+                      Fourth place through last place: nobody goes home empty-handed.
+                    </p>
+                    <button onClick={() => setPrizePhase(8)} style={cta}>Reveal what everyone else wins</button>
+                  </>
                 )}
-                {prizePhase === 1 && !isCeo && (
-                  <div style={{ padding: 40, color: "rgba(255,255,255,0.3)", fontSize: 15 }}>Waiting for the reveal...</div>
+                {prizePhase === 8 && (
+                  <CountdownReveal
+                    key="shirt"
+                    label="Everyone else wins…"
+                    onComplete={() => {
+                      setPrizePhase(9);
+                      celebrate(6000);
+                    }}
+                  />
                 )}
-                {prizePhase === 2 && (
-                  <CountdownReveal label="THE GRAND PRIZE IS..." onComplete={() => { setPrizePhase(3); setConfetti(true); setUnicorns(true); setTimeout(() => { setConfetti(false); setUnicorns(false); }, 15000); }} />
-                )}
-                {prizePhase >= 3 && (
+                {prizePhase >= 9 && (
                   <div style={{ animation: "bounceIn 0.8s ease" }}>
-                    <div style={{ display: "flex", gap: 12, marginBottom: 24, borderRadius: 16, overflow: "hidden" }}>
-                      <div style={{ flex: 1, height: 220, borderRadius: 16, overflow: "hidden", position: "relative" }}>
-                        <img src="/images/fourseasons-beach.png" alt="Four Seasons Beach" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                        <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, padding: "30px 14px 12px", background: "linear-gradient(transparent, rgba(0,0,0,0.8))" }}>
-                          <div style={{ color: "#FFD700", fontSize: 11, fontWeight: 700, letterSpacing: 2 }}>BEACHFRONT LOUNGE</div>
-                        </div>
-                      </div>
-                      <div style={{ flex: 1, height: 220, borderRadius: 16, overflow: "hidden", position: "relative" }}>
-                        <img src="/images/fourseasons-pool.png" alt="Four Seasons Pool Villa" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                        <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, padding: "30px 14px 12px", background: "linear-gradient(transparent, rgba(0,0,0,0.8))" }}>
-                          <div style={{ color: "#FFD700", fontSize: 11, fontWeight: 700, letterSpacing: 2 }}>PRIVATE POOL VILLA</div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div style={{
-                      fontSize: 36, fontWeight: 900, lineHeight: 1.1, marginBottom: 6,
-                      background: "linear-gradient(90deg, #FFD700, #fff, #FFD700, #b8860b, #FFD700)",
-                      backgroundSize: "200%", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent",
-                      animation: "textShine 3s linear infinite",
-                    }}>ALL-EXPENSE PAID TRIP<br/>TO VIETNAM</div>
-                    <div style={{ fontSize: 16, color: "rgba(255,255,255,0.5)", fontWeight: 600, marginBottom: 24, letterSpacing: 1 }}>FOR YOU AND A +1</div>
-
-                    {/* Four Seasons branding */}
-                    <div style={{ background: "linear-gradient(135deg, rgba(255,215,0,0.08), rgba(0,0,0,0.3))", border: "1px solid rgba(255,215,0,0.25)", borderRadius: 20, padding: "24px 20px", marginBottom: 16 }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 6, color: "rgba(255,215,0,0.5)", textTransform: "uppercase", marginBottom: 12 }}>FOUR SEASONS</div>
-                      <div style={{ color: "#FFD700", fontWeight: 900, fontSize: 22, marginBottom: 4 }}>The Nam Hai</div>
-                      <div style={{ color: "rgba(255,255,255,0.6)", fontSize: 14 }}>Hoi An, Vietnam</div>
-                      <div style={{ color: "rgba(255,255,255,0.35)", fontSize: 12, marginTop: 8, lineHeight: 1.5, maxWidth: 400, margin: "8px auto 0" }}>
-                        Private pool villa on the beach. Daily breakfast at Caf&eacute; Nam Hai. Personal attendant. Complimentary laundry. World-class spa & wellness.
-                      </div>
-                    </div>
-
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
-                      <div style={{ background: "rgba(255,215,0,0.06)", border: "1px solid rgba(255,215,0,0.2)", borderRadius: 16, padding: "20px 12px", textAlign: "center" }}>
-                        <div style={iconBox("linear-gradient(135deg, rgba(255,215,0,0.2), rgba(255,215,0,0.05)")}>
-                          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#FFD700" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><path d="M3.27 6.96L12 12.01l8.73-5.05M12 22.08V12"/></svg>
-                        </div>
-                        <div style={{ color: "#FFD700", fontWeight: 800, fontSize: 20 }}>4 Nights</div>
-                        <div style={{ color: "rgba(255,255,255,0.4)", fontSize: 12 }}>5 Days of luxury</div>
-                      </div>
-                      <div style={{ background: "rgba(78,205,196,0.06)", border: "1px solid rgba(78,205,196,0.2)", borderRadius: 16, padding: "20px 12px", textAlign: "center" }}>
-                        <div style={iconBox("linear-gradient(135deg, rgba(78,205,196,0.2), rgba(78,205,196,0.05)")}>
-                          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#4ECDC4" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M17.8 19.2L16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
-                        </div>
-                        <div style={{ color: "#4ECDC4", fontWeight: 800, fontSize: 16 }}>First Class</div>
-                        <div style={{ color: "#4ECDC4", fontWeight: 800, fontSize: 16 }}>Flights</div>
-                        <div style={{ color: "rgba(255,255,255,0.4)", fontSize: 12 }}>Round-trip for two</div>
-                      </div>
-                      <div style={{ background: "rgba(255,107,107,0.06)", border: "1px solid rgba(255,107,107,0.2)", borderRadius: 16, padding: "20px 12px", textAlign: "center" }}>
-                        <div style={iconBox("linear-gradient(135deg, rgba(255,107,107,0.2), rgba(255,107,107,0.05)")}>
-                          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#FF6B6B" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
-                        </div>
-                        <div style={{
-                          fontWeight: 900, fontSize: 24,
-                          background: "linear-gradient(90deg, #FFD700, #FF6B6B, #FFD700)",
-                          backgroundSize: "200%", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent",
-                          animation: "textShine 2s linear infinite",
-                        }}>$1,200</div>
-                        <div style={{ color: "#FF6B6B", fontWeight: 700, fontSize: 13 }}>POCKET CASH</div>
-                        <div style={{ color: "rgba(255,255,255,0.4)", fontSize: 12 }}>Food, drinks, adventures</div>
-                      </div>
-                    </div>
+                    <ShirtArt />
+                    <div style={{ ...S.title, fontSize: 40, marginTop: 14 }}>{SHIRT_PRIZE}</div>
+                    <p style={{ color: "rgba(255,250,208,0.55)", fontSize: 15, margin: "10px 0 0" }}>
+                      For everyone outside the top three. You showed up. Here is a shirt that says so.
+                    </p>
                   </div>
                 )}
               </div>
-            </div>
-
-            {/* ════════ SECOND PLACE ════════ */}
-            {prizePhase >= 3 && (
-              <div style={{ ...cardBase, border: `2px solid ${prizePhase >= 5 ? "rgba(192,192,192,0.5)" : "rgba(192,192,192,0.2)"}`, background: prizePhase >= 5 ? "rgba(192,192,192,0.04)" : "rgba(255,255,255,0.03)", animation: prizePhase >= 5 ? "prizeGlow 3s ease-in-out infinite" : "bounceIn 0.6s ease" }}>
-                <div style={{ padding: 28, textAlign: "center" }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, marginBottom: 16 }}>
-                    <div style={{ width: 40, height: 2, background: "linear-gradient(90deg, transparent, rgba(192,192,192,0.5))" }} />
-                    <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: 4, color: "rgba(192,192,192,0.6)", textTransform: "uppercase" }}>SECOND PLACE</span>
-                    <div style={{ width: 40, height: 2, background: "linear-gradient(90deg, rgba(192,192,192,0.5), transparent)" }} />
-                  </div>
-                  {prizePhase === 3 && isCeo && (
-                    <button onClick={() => setPrizePhase(4)} style={{ ...S.btn("linear-gradient(135deg, #C0C0C0, #708090, #C0C0C0)","#000"), fontSize: 18, padding: "16px 44px", animation: "pulse 2s ease-in-out infinite", letterSpacing: 2 }}>
-                      REVEAL 2ND PLACE PRIZE
-                    </button>
-                  )}
-                  {prizePhase === 3 && !isCeo && (
-                    <div style={{ padding: 30, color: "rgba(255,255,255,0.3)", fontSize: 15 }}>Waiting for the reveal...</div>
-                  )}
-                  {prizePhase === 4 && (
-                    <CountdownReveal label="SECOND PLACE WINS..." onComplete={() => { setPrizePhase(5); setConfetti(true); setTimeout(() => setConfetti(false), 8000); }} />
-                  )}
-                  {prizePhase >= 5 && (
-                    <div style={{ animation: "bounceIn 0.8s ease" }}>
-                      <div style={iconBox("linear-gradient(135deg, rgba(192,192,192,0.2), rgba(192,192,192,0.05)")}>
-                        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#C0C0C0" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="2" width="16" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-                      </div>
-                      <div style={{ fontSize: 30, fontWeight: 900, color: "#C0C0C0", marginBottom: 4 }}>Brand New iPad</div>
-                      <div style={{ color: "rgba(255,255,255,0.5)", fontSize: 15 }}>Latest generation, sealed in box</div>
-                    </div>
-                  )}
-                </div>
-              </div>
             )}
 
-            {/* ════════ THIRD PLACE ════════ */}
-            {prizePhase >= 5 && (
-              <div style={{ ...cardBase, border: `2px solid ${prizePhase >= 7 ? "rgba(205,127,50,0.5)" : "rgba(205,127,50,0.2)"}`, background: prizePhase >= 7 ? "rgba(205,127,50,0.04)" : "rgba(255,255,255,0.03)", animation: prizePhase >= 7 ? "prizeGlow 3s ease-in-out infinite" : "bounceIn 0.6s ease" }}>
-                <div style={{ padding: 28, textAlign: "center" }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, marginBottom: 16 }}>
-                    <div style={{ width: 40, height: 2, background: "linear-gradient(90deg, transparent, rgba(205,127,50,0.5))" }} />
-                    <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: 4, color: "rgba(205,127,50,0.6)", textTransform: "uppercase" }}>THIRD PLACE</span>
-                    <div style={{ width: 40, height: 2, background: "linear-gradient(90deg, rgba(205,127,50,0.5), transparent)" }} />
-                  </div>
-                  {prizePhase === 5 && isCeo && (
-                    <button onClick={() => setPrizePhase(6)} style={{ ...S.btn("linear-gradient(135deg, #CD7F32, #8b4513, #CD7F32)","#fff"), fontSize: 18, padding: "16px 44px", animation: "pulse 2s ease-in-out infinite", letterSpacing: 2 }}>
-                      REVEAL 3RD PLACE PRIZE
-                    </button>
-                  )}
-                  {prizePhase === 5 && !isCeo && (
-                    <div style={{ padding: 30, color: "rgba(255,255,255,0.3)", fontSize: 15 }}>Waiting for the reveal...</div>
-                  )}
-                  {prizePhase === 6 && (
-                    <CountdownReveal label="THIRD PLACE WINS..." onComplete={() => { setPrizePhase(7); setConfetti(true); setTimeout(() => setConfetti(false), 6000); }} />
-                  )}
-                  {prizePhase >= 7 && (
-                    <div style={{ animation: "bounceIn 0.8s ease" }}>
-                      <div style={iconBox("linear-gradient(135deg, rgba(205,127,50,0.2), rgba(205,127,50,0.05)")}>
-                        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#CD7F32" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><line x1="4" y1="2" x2="4" y2="22"/><path d="M4 2c4 0 8 3 8 8"/><circle cx="12" cy="14" r="1"/><path d="M12 15v3c0 1-1 2-2 2"/><path d="M4 6c2 0 3 1 3 2"/></svg>
-                      </div>
-                      <div style={{ fontSize: 30, fontWeight: 900, color: "#CD7F32", marginBottom: 4 }}>A Real Tenkara</div>
-                      <div style={{ color: "rgba(255,255,255,0.5)", fontSize: 15 }}>In the spirit of Tenkara AI</div>
-                    </div>
-                  )}
+            {prizePhase >= 9 && (
+              <div style={{ textAlign: "center", marginTop: 8 }}>
+                <div style={{ fontFamily: "var(--font-mono)", fontSize: 12, letterSpacing: 1.5, color: "rgba(255,250,208,0.5)", textTransform: "uppercase", marginBottom: 18 }}>
+                  1st {PRIZES[1].amount} · 2nd {PRIZES[2].amount} · 3rd {PRIZES[3].amount} · Everyone else: the shirt
                 </div>
-              </div>
-            )}
-
-            {/* Proceed to wheel after all prizes revealed */}
-            {prizePhase >= 7 && isCeo && (
-              <div style={{ textAlign: "center", marginTop: 16 }}>
-                <button onClick={startSpinFromPrizes}
-                  style={{ ...S.btn("linear-gradient(135deg, #FFE66D, #FF6B6B)"), fontSize: 22, padding: "20px 56px", animation: "pulse 2s ease-in-out infinite", boxShadow: "0 8px 40px rgba(255,230,109,0.4)" }}>
-                  LET'S SPIN THE WHEEL
+                <button onClick={startSpinFromPrizes} style={{ ...cta, fontSize: 20, padding: "20px 56px" }}>
+                  Let's Spin the Wheel
                 </button>
               </div>
             )}
@@ -2420,18 +2913,29 @@ export default function VibeShowdown() {
     const candidateColor = AVATAR_COLORS[people.indexOf(currentCandidate) % AVATAR_COLORS.length];
     const voterColor = AVATAR_COLORS[people.indexOf(activeVoter) % AVATAR_COLORS.length] || "#888";
     const isSelf = activeVoter === currentCandidate && activeVoter !== CEO_NAME;
+    const livePanel = (
+      <LivePanel
+        live={liveForRound}
+        cfg={isCeo ? timerCfg : normalizeTimerCfg(liveForRound)}
+        isHost={isCeo}
+        online={liveOnline}
+        me={activeVoter}
+        canRaise={!isCeo && !isSelf}
+        handUp={wantHand ?? myHandShown}
+        onAction={hostApply}
+        onToggleHand={toggleHand}
+        onCfg={updateTimerCfg}
+      />
+    );
 
     if (isSelf || myVoteSubmitted) {
-      const expectedVoters = voterOrder.filter((p) => p !== currentCandidate);
-      const votedList = expectedVoters.filter((p) => roundVotedNames.has(p));
       const pendingList = expectedVoters.filter((p) => !roundVotedNames.has(p));
-      const ceoHasVoted = myVoteSubmitted || isSelf;
 
       return (
         <div style={S.root}>
           <StarBg />
         {ceoResetBtn}
-          <div style={{ ...S.page, maxWidth: 600, margin: "0 auto" }}>
+          <div style={{ ...S.page, maxWidth: 680, margin: "0 auto" }}>
             <div style={{ textAlign: "center", marginBottom: 24 }}>
               <div style={{ marginBottom: 14 }}>
                 <TechTag color={isSelf ? "#FFFAD0" : "#02FF06"}>{isSelf ? "Now Presenting — You" : "Vote Recorded"}</TechTag>
@@ -2448,6 +2952,8 @@ export default function VibeShowdown() {
                 ROUND {currentRound + 1} / {presentationOrder.length} · RATING: {currentCandidate}
               </div>
             </div>
+
+            {livePanel}
 
             {/* Progress bar */}
             <div style={{ width: "100%", background: "rgba(255,255,255,0.08)", borderRadius: 0, height: 8, overflow: "hidden", marginBottom: 8 }}>
@@ -2506,7 +3012,7 @@ export default function VibeShowdown() {
                   <div style={{ ...S.card("rgba(2,255,6,0.06)"), border: "1px solid rgba(2,255,6,0.3)", textAlign: "center" }}>
                     <div style={{ fontSize: 12, fontWeight: 700, color: "#02FF06", marginBottom: 10, fontFamily: "var(--font-mono)", letterSpacing: 2, textTransform: "uppercase" }}>All Votes Are In</div>
                     <button
-                      onClick={isLastRound ? calculateAndReveal : advanceRound}
+                      onClick={() => (isLastRound ? calculateAndReveal() : advanceRound())}
                       style={{ ...S.btn(), fontSize: 16, padding: "14px 40px", animation: "pulse 2s ease-in-out infinite" }}
                     >
                       {isLastRound ? "See Results" : `Next: ${presentationOrder[currentRound + 1]}`}
@@ -2580,6 +3086,8 @@ export default function VibeShowdown() {
               </div>
             </div>
           )}
+
+          {livePanel}
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 360px", gap: 24, alignItems: "start" }}>
             {/* LEFT: Scoring card */}
@@ -3077,7 +3585,7 @@ export default function VibeShowdown() {
                                 Critical — Last Place
                               </div>
                               <div style={{ fontSize: 15, color: "#FFFAD0", fontStyle: "italic", fontFamily: "var(--font-display)", marginBottom: penalties[r.name] ? 12 : 0 }}>
-                                {SAD_QUOTES[Math.floor(Math.random() * SAD_QUOTES.length)]}
+                                {SAD_QUOTES[r.name.length % SAD_QUOTES.length]}
                               </div>
                               {penalties[r.name] && (
                                 <div style={{
@@ -3107,41 +3615,23 @@ export default function VibeShowdown() {
                             </div>
                           </div>
                         )}
-                        {rank === 1 && (
-                          <div
-                            style={{
-                              marginTop: 14,
-                              textAlign: "center",
-                              padding: "14px 16px",
-                              background:
-                                "linear-gradient(135deg, rgba(255,215,0,0.12), rgba(255,107,107,0.08), rgba(78,205,196,0.08))",
-                              backgroundSize: "200%",
-                              animation:
-                                "rainbowShift 3s ease infinite",
-                              borderRadius: 12,
-                              border:
-                                "1px solid rgba(255,215,0,0.3)",
-                            }}
-                          >
-                            <div
-                              style={{
-                                fontSize: 18,
-                                fontWeight: 900,
-                                color: "#FFD700",
-                                letterSpacing: 1,
-                              }}
-                            >
-                              {
-                                WINNER_TITLES[
-                                  Math.floor(
-                                    Math.random() *
-                                      WINNER_TITLES.length
-                                  )
-                                ]
-                              }
-                            </div>
+                        <div
+                          style={{
+                            marginTop: 14,
+                            textAlign: "center",
+                            padding: PRIZES[rank] ? "14px 16px" : "10px 16px",
+                            borderRadius: 6,
+                            border: `1px solid ${PRIZES[rank] ? "rgba(255,250,208,0.4)" : "rgba(255,250,208,0.12)"}`,
+                            background: PRIZES[rank] ? "rgba(255,250,208,0.07)" : "transparent",
+                          }}
+                        >
+                          <div style={{ fontFamily: "var(--font-mono)", fontSize: 10, fontWeight: 700, letterSpacing: 2, color: "rgba(255,250,208,0.5)", textTransform: "uppercase", marginBottom: 4 }}>
+                            {PRIZES[rank] ? `${PRIZES[rank].place} wins` : "Takes home"}
                           </div>
-                        )}
+                          <div style={{ fontFamily: "var(--font-display)", fontWeight: 500, color: "#FFFAD0", lineHeight: 1.1, fontSize: rank === 1 ? 44 : PRIZES[rank] ? 32 : 16 }}>
+                            {prizeForRank(rank)}
+                          </div>
+                        </div>
                       </>
                     )}
                   </div>
