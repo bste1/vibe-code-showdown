@@ -119,7 +119,8 @@ const INITIAL_PEOPLE = [
 
 // Sent in on show day (Dec 10). Also applied over a list the host's browser
 // saved before these arrived: see loadPenalties.
-const PENALTIES_REV = 2;
+const PENALTIES_REV = 3;
+const REV3_PENALTIES = { "Violex": "Balut" };
 const REV2_PENALTIES = {
   "Rod": "Balut",
   "Jenny": "Silkworm pupae",
@@ -144,6 +145,7 @@ const DEFAULT_PENALTIES = {
   "Evan": "1 lb of fish eyeballs, uncooked and unseasoned",
   "Paul": "1 balut",
   ...REV2_PENALTIES,
+  ...REV3_PENALTIES,
 };
 
 // These people compete and can come last, but can't take first, second or
@@ -163,7 +165,7 @@ function loadSaved(key, fallback, isValid) {
   return fallback;
 }
 
-// The host's saved penalties win, except that a list saved before the latest
+// The host's saved penalties win, except that a list saved before a later
 // batch came in gets that batch laid over it (once).
 function loadPenalties() {
   const saved = loadSaved(PENALTIES_KEY, null, (v) => v && typeof v === "object" && !Array.isArray(v));
@@ -172,7 +174,7 @@ function loadPenalties() {
   try {
     rev = Number(localStorage.getItem(PENALTIES_REV_KEY)) || 1;
   } catch { /* treat as an old list */ }
-  return rev < PENALTIES_REV ? { ...saved, ...REV2_PENALTIES } : saved;
+  return { ...saved, ...(rev < 2 ? REV2_PENALTIES : {}), ...(rev < 3 ? REV3_PENALTIES : {}) };
 }
 
 // Tenkara palette — restrained blueprint system: blue tints + clay, black text
