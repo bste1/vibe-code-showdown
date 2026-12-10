@@ -1579,7 +1579,7 @@ export default function VibeShowdown() {
     if (taken) {
       setAddError(
         taken === CEO_NAME
-          ? `${CEO_NAME} is the host and is added automatically.`
+          ? `${CEO_NAME} is the host and is added automatically. He pitches and votes too.`
           : `${taken} is already on the list. Add a last initial to tell them apart.`
       );
       return;
@@ -2601,8 +2601,8 @@ export default function VibeShowdown() {
                 }}
               >
                 Everyone on this list pitches a program and votes on everyone
-                else's. The wheel picks the order. Ben hosts and votes, but
-                doesn't pitch.
+                else's. The wheel picks the order. Ben hosts, pitches and votes
+                like anyone else.
               </p>
 
               <div style={{ display: "flex", gap: 8, marginBottom: addError ? 6 : 16 }}>
@@ -2715,7 +2715,7 @@ export default function VibeShowdown() {
               </div>
               {penalties[CEO_NAME] && (
                 <div style={{ marginTop: 8, fontSize: 11, color: "rgba(255,250,208,0.4)", fontStyle: "italic" }}>
-                  {CEO_NAME}'s penalty on file: {penalties[CEO_NAME]}. He doesn't pitch, so he can't come last. Convenient.
+                  {CEO_NAME} is playing too. His penalty if he comes last: {penalties[CEO_NAME]}.
                 </div>
               )}
             </div>
@@ -3172,7 +3172,8 @@ export default function VibeShowdown() {
               IT PICKS WHO GOES NEXT. NO SWAPS. NO MERCY.
             </p>
           </div>
-          <SpinWheel names={[...claimedVoters].filter((n) => n !== CEO_NAME)} onComplete={onWheelComplete} />
+          {/* The host is on the wheel too: he pitches like everyone else. */}
+          <SpinWheel names={[...claimedVoters]} onComplete={onWheelComplete} />
         </div>
       </div>
     );
@@ -3181,9 +3182,10 @@ export default function VibeShowdown() {
      PHASE: VOTING — One candidate at a time, everyone votes together
   ═══════════════════════════════════════════════════════════════ */
   if (phase === "voting" && currentCandidate && activeVoter) {
-    const candidateColor = AVATAR_COLORS[people.indexOf(currentCandidate) % AVATAR_COLORS.length];
+    const candidateColor = AVATAR_COLORS[people.indexOf(currentCandidate) % AVATAR_COLORS.length] || "#FFFAD0";
     const voterColor = AVATAR_COLORS[people.indexOf(activeVoter) % AVATAR_COLORS.length] || "#888";
-    const isSelf = activeVoter === currentCandidate && activeVoter !== CEO_NAME;
+    // Nobody scores their own pitch, the host included.
+    const isSelf = activeVoter === currentCandidate;
     const livePanel = (
       <LivePanel
         live={liveForRound}
@@ -3560,7 +3562,7 @@ export default function VibeShowdown() {
                 : isLast
                   ? "LAST PLACE · THE PENALTY"
                   : `PLACE ${place}`;
-              const personColor = AVATAR_COLORS[people.indexOf(r.name) % AVATAR_COLORS.length];
+              const personColor = AVATAR_COLORS[people.indexOf(r.name) % AVATAR_COLORS.length] || "#FFFAD0";
 
               return (
                 <div

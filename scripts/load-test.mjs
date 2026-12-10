@@ -126,7 +126,7 @@ const voteRows = (sid, voter, presenter, scores, isCeo) =>
 async function fullRun() {
   const voterCount = Number(arg("voters", 35));
   const names = [CEO, ...Array.from({ length: voterCount - 1 }, (_, i) => `Bot ${String(i + 1).padStart(2, "0")}`)];
-  const presenters = names.filter((n) => n !== CEO);
+  const presenters = [...names.filter((n) => n !== CEO), CEO]; // the host pitches too (last here)
   const rounds = Math.min(Number(arg("rounds", presenters.length)), presenters.length);
   const rand = rng(20261209);
   const checks = [];

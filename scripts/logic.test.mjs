@@ -140,6 +140,16 @@ test("a vote for yourself is ignored", () => {
   assert.equal(computeResults(rows, ["Ana"], CATS)[0].total, 4);
 });
 
+test("the CEO pitches too: scored by everyone else, his own vote for himself ignored", () => {
+  const rows = [
+    ...vote("Ben", "Ben", 5, 5, true), ...vote("Ana", "Ben", 2, 3), ...vote("Bo", "Ben", 4, 3),
+    ...vote("Ben", "Ana", 1, 1, true), ...vote("Bo", "Ana", 1, 1),
+  ];
+  const ranked = computeResults(rows, ["Ana", "Ben"], CATS);
+  assert.deepEqual(ranked.map((r) => [r.name, r.total]), [["Ben", 6], ["Ana", 2]]);
+  assert.deepEqual(ranked[0].voterAudit.map((v) => v.name).sort(), ["Ana", "Bo"]);
+});
+
 const names = (list) => list.map((r) => r.name);
 const byScore = (...list) => list.map((name) => ({ name }));
 
