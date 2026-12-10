@@ -2512,7 +2512,7 @@ export default function VibeShowdown() {
                 lineHeight: 1.6,
               }}
             >
-              FIVE CATEGORIES — 50 POINTS — ONE PERSON EATS SOMETHING AWFUL
+              FIVE CATEGORIES — 25 POINTS — ONE PERSON EATS SOMETHING AWFUL
             </p>
           </div>
 
@@ -2659,7 +2659,7 @@ export default function VibeShowdown() {
 
             {/* Right: Rubric */}
             <div style={S.card()}>
-              <span style={S.label}>Scoring Rubric — 50 Points Total</span>
+              <span style={S.label}>Scoring Rubric — 25 Points Total</span>
               <div
                 style={{
                   background: "rgba(0,17,255,0.08)",
@@ -2671,16 +2671,14 @@ export default function VibeShowdown() {
                   color: "rgba(255,250,208,0.7)",
                 }}
               >
-                <strong style={{ color: "#FFFAD0" }}>Ben (CEO):</strong> 1–5
-                per category = up to{" "}
-                <strong style={{ color: "#FFFAD0" }}>25 pts</strong>
+                <strong style={{ color: "#FFFAD0" }}>Everyone votes 1–5</strong> in
+                each category, Ben included. Every vote counts the same.
                 <br />
-                <strong style={{ color: "#2D4BFF" }}>Team:</strong> Everyone
-                votes 1–5, scores averaged = up to{" "}
-                <strong style={{ color: "#2D4BFF" }}>25 pts</strong>
+                <strong style={{ color: "#8FA0FF" }}>Each category scores its median:</strong>{" "}
+                the middle vote, so one harsh or generous score can't swing it.
                 <br />
                 <strong style={{ color: "#fff" }}>
-                  Max total: 50 pts per participant
+                  Max total: 25 pts. Ties go to the higher average.
                 </strong>
               </div>
               <div
@@ -3517,23 +3515,28 @@ export default function VibeShowdown() {
                                 Scored into the top three, but isn't eligible for it. Everyone below moved up.
                               </div>
                             )}
+                            {r.tied && (
+                              <div style={{ fontSize: 11, color: "rgba(255,250,208,0.55)", marginTop: 2 }}>
+                                Tied on points. Placed by average score: {r.avgTotal.toFixed(2)}
+                              </div>
+                            )}
                           </div>
                         </div>
 
                         <div style={{ textAlign: "right" }}>
                           <div style={{ fontSize: 38, fontWeight: 900, color: rs ? rs.labelColor : "#fff", lineHeight: 1 }}>{r.total}</div>
-                          <div style={{ fontSize: 12, color: "rgba(255,255,255,0.3)" }}>/ 50 pts</div>
+                          <div style={{ fontSize: 12, color: "rgba(255,255,255,0.3)" }}>/ 25 pts</div>
                         </div>
                       </div>
 
-                      {/* Category breakdown — CEO score plus team score, out of 10 */}
+                      {/* Category breakdown: the median of everyone's votes, out of 5 */}
                       <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 8, marginBottom: 14 }}>
                         {r.catBreakdown.map((cb) => (
                           <div key={cb.id} style={{ background: "rgba(255,255,255,0.04)", borderRadius: 4, padding: "8px 6px", textAlign: "center" }}>
                             <div style={{ fontSize: 12, marginBottom: 2, fontFamily: "var(--font-mono)", color: "#8FA0FF" }}>{cb.icon}</div>
                             <div style={{ fontSize: 10, color: "rgba(255,255,255,0.4)", marginBottom: 4, lineHeight: 1.2 }}>{cb.name}</div>
-                            <div style={{ fontSize: 18, fontWeight: 900, color: "#fff" }}>{Math.round((cb.ceo + cb.team) * 10) / 10}</div>
-                            <div style={{ fontSize: 9, color: "rgba(255,255,255,0.2)" }}>/10</div>
+                            <div style={{ fontSize: 18, fontWeight: 900, color: "#fff" }}>{cb.median}</div>
+                            <div style={{ fontSize: 9, color: "rgba(255,255,255,0.2)" }}>/5</div>
                           </div>
                         ))}
                       </div>
@@ -3542,25 +3545,28 @@ export default function VibeShowdown() {
                       {isCeo && r.voterAudit && (
                         <details style={{ marginTop: 8, cursor: "pointer" }}>
                           <summary style={{ fontSize: 11, color: "rgba(255,255,255,0.3)", fontWeight: 600, letterSpacing: 1, textTransform: "uppercase", listStyle: "none", textAlign: "center", padding: "6px 0" }}>
-                            View individual votes ({r.voterAudit.length + 1} voters)
+                            View individual votes ({r.voterAudit.length} voters)
                           </summary>
                           <div style={{ marginTop: 8, background: "rgba(0,0,0,0.2)", borderRadius: 4, padding: 12, maxHeight: 200, overflowY: "auto" }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0", borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
-                              <div style={{ width: 80, fontSize: 11, fontWeight: 700, color: "#FFFAD0" }}>CEO (Ben)</div>
-                              {CATEGORIES.map((cat) => (
-                                <div key={cat.id} style={{ flex: 1, textAlign: "center", fontSize: 12, color: "#FFFAD0", fontWeight: 700 }}>{r.ceoBreakdown?.[cat.id] || "—"}</div>
+                            {r.voterAudit.map((v) => {
+                              const ink = v.isCeo ? "#FFFAD0" : "rgba(255,255,255,0.5)";
+                              return (
+                                <div key={v.name} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0", borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
+                                  <div style={{ width: 80, fontSize: 11, color: ink, fontWeight: v.isCeo ? 700 : 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v.name}{v.isCeo ? " (CEO)" : ""}</div>
+                                  {CATEGORIES.map((cat) => (
+                                    <div key={cat.id} style={{ flex: 1, textAlign: "center", fontSize: 12, color: ink }}>{v.scores[cat.id] || "—"}</div>
+                                  ))}
+                                  <div style={{ width: 50, textAlign: "right", fontSize: 12, fontWeight: 700, color: ink }}>{v.total}</div>
+                                </div>
+                              );
+                            })}
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+                              <div style={{ width: 80, fontSize: 11, fontWeight: 700, color: "#8FA0FF" }}>Median</div>
+                              {r.catBreakdown.map((cb) => (
+                                <div key={cb.id} style={{ flex: 1, textAlign: "center", fontSize: 12, fontWeight: 700, color: "#8FA0FF" }}>{cb.median}</div>
                               ))}
-                              <div style={{ width: 50, textAlign: "right", fontSize: 12, fontWeight: 800, color: "#FFFAD0" }}>{r.ceoTotal}</div>
+                              <div style={{ width: 50, textAlign: "right", fontSize: 12, fontWeight: 800, color: "#8FA0FF" }}>{r.total}</div>
                             </div>
-                            {r.voterAudit.map((v) => (
-                              <div key={v.name} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0", borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
-                                <div style={{ width: 80, fontSize: 11, color: "rgba(255,255,255,0.5)", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v.name}</div>
-                                {CATEGORIES.map((cat) => (
-                                  <div key={cat.id} style={{ flex: 1, textAlign: "center", fontSize: 12, color: "rgba(255,255,255,0.4)" }}>{v.scores[cat.id] || "—"}</div>
-                                ))}
-                                <div style={{ width: 50, textAlign: "right", fontSize: 12, fontWeight: 700, color: "rgba(255,255,255,0.5)" }}>{v.total}</div>
-                              </div>
-                            ))}
                             <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0 0", marginTop: 4 }}>
                               <div style={{ width: 80, fontSize: 9, color: "rgba(255,255,255,0.2)" }}>VOTER</div>
                               {CATEGORIES.map((cat) => (

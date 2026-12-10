@@ -1,7 +1,16 @@
-// Final scoring: the CEO's 1-5 per category (up to 25) plus the team's
-// per-category average (up to 25), for a total out of 50.
+// Final scoring: everyone who voted counts the same, the CEO included. Each
+// category scores the median of all the 1-5 votes it got, and the five
+// medians add up to a total out of 25.
 
-const round1 = (n) => Math.round(n * 10) / 10;
+const round2 = (n) => Math.round(n * 100) / 100;
+
+/** Middle value; with an even count, halfway between the two middle values. */
+export function median(values) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((x, y) => x - y);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
 
 /**
  * @param voteRows   rows from the votes table for one session
@@ -10,63 +19,59 @@ const round1 = (n) => Math.round(n * 10) / 10;
  */
 export function computeResults(voteRows, presenters, categories) {
   // Index every row once so large sessions (thousands of rows) stay fast.
-  const ceoIndex = {}; // presenter -> { catId: score }
-  const teamIndex = {}; // presenter -> { voter -> { catId: score } }
+  const index = {}; // presenter -> { voter -> { isCeo, scores: { catId: score } } }
   for (const v of voteRows) {
-    if (v.is_ceo) {
-      (ceoIndex[v.participant_name] ||= {})[v.category_id] = v.score;
-    } else {
-      const byVoter = (teamIndex[v.participant_name] ||= {});
-      (byVoter[v.voter_name] ||= {})[v.category_id] = v.score;
-    }
+    if (v.voter_name === v.participant_name) continue; // nobody scores themselves
+    const byVoter = (index[v.participant_name] ||= {});
+    const entry = (byVoter[v.voter_name] ||= { isCeo: false, scores: {} });
+    entry.scores[v.category_id] = v.score;
+    if (v.is_ceo) entry.isCeo = true;
   }
 
   const scored = presenters.map((p) => {
-    const ceoForP = ceoIndex[p] || {};
-    const ceoTotal = categories.reduce((s, c) => s + (ceoForP[c.id] || 0), 0);
+    const voters = Object.entries(index[p] || {});
 
-    const voterMap = teamIndex[p] || {};
-    const voterNames = Object.keys(voterMap);
-
-    const catMeans = categories.map((cat) => {
-      const vals = voterNames.map((vn) => voterMap[vn][cat.id]).filter((v) => v != null);
-      if (!vals.length) return 0;
-      return vals.reduce((a, b) => a + b, 0) / vals.length;
+    const cats = categories.map((cat) => {
+      const vals = voters.map(([, e]) => e.scores[cat.id]).filter((x) => x != null);
+      const mean = vals.length ? vals.reduce((x, y) => x + y, 0) / vals.length : 0;
+      return { median: median(vals), mean };
     });
-    const teamRaw = catMeans.reduce((a, b) => a + b, 0);
+    // Medians are whole or half numbers, so this sum is exact.
+    const total = cats.reduce((sum, c) => sum + c.median, 0);
+    const rawAvg = cats.reduce((sum, c) => sum + c.mean, 0);
 
-    const voterAudit = voterNames.map((vn) => {
-      const scores = {};
-      let total = 0;
-      categories.forEach((cat) => {
-        const sc = voterMap[vn][cat.id] || 0;
-        scores[cat.id] = sc;
-        total += sc;
-      });
-      return { name: vn, scores, total };
-    });
+    const voterAudit = voters
+      .map(([name, e]) => ({
+        name,
+        isCeo: e.isCeo,
+        scores: Object.fromEntries(categories.map((cat) => [cat.id, e.scores[cat.id] || 0])),
+        total: categories.reduce((sum, cat) => sum + (e.scores[cat.id] || 0), 0),
+      }))
+      .sort((x, y) => Number(y.isCeo) - Number(x.isCeo));
 
     return {
       name: p,
-      rawTotal: ceoTotal + teamRaw,
-      ceoTotal: round1(ceoTotal),
-      teamTotal: round1(teamRaw),
-      total: round1(ceoTotal + teamRaw),
+      total,
+      rawAvg,
+      avgTotal: round2(rawAvg),
+      tied: false,
       catBreakdown: categories.map((cat, i) => ({
         id: cat.id,
         icon: cat.icon,
         name: cat.name,
-        ceo: ceoForP[cat.id] || 0,
-        team: round1(catMeans[i]),
+        median: cats[i].median,
+        mean: round2(cats[i].mean),
       })),
       voterAudit,
-      ceoBreakdown: ceoForP,
     };
   });
 
-  // Rank on the unrounded total so a 0.04 gap isn't hidden by rounding.
-  // An exact tie goes to whoever the CEO scored higher.
-  scored.sort((a, b) => b.rawTotal - a.rawTotal || b.ceoTotal - a.ceoTotal);
+  // Medians of 1-5 votes tie often. A tie goes to the higher average of all
+  // votes; if that is level too, the earlier presenter keeps the higher place.
+  scored.sort((x, y) => y.total - x.total || y.rawAvg - x.rawAvg);
+  const perTotal = new Map();
+  for (const r of scored) perTotal.set(r.total, (perTotal.get(r.total) || 0) + 1);
+  for (const r of scored) r.tied = perTotal.get(r.total) > 1;
   return scored;
 }
 

@@ -11,7 +11,7 @@ import {
   syncFromHost,
   toBroadcast,
 } from "../src/live.js";
-import { computeResults, placeResults } from "../src/scoring.js";
+import { computeResults, median, placeResults } from "../src/scoring.js";
 
 const T0 = 1_000_000;
 const run = (live, type, now, extra) => reduceLive(live, { type, ...extra }, now, CFG);
@@ -97,23 +97,47 @@ const vote = (voter, who, c1, c2, ceo = false) => [
   { voter_name: voter, participant_name: who, category_id: "c2", score: c2, is_ceo: ceo },
 ];
 
-test("score is the CEO's points plus the team's average", () => {
-  const rows = [...vote("Ben", "Ana", 5, 4, true), ...vote("Bo", "Ana", 3, 3), ...vote("Cy", "Ana", 4, 5)];
-  const [ana] = computeResults(rows, ["Ana"], CATS);
-  assert.equal(ana.ceoTotal, 9);
-  assert.equal(ana.teamTotal, 7.5);
-  assert.equal(ana.total, 16.5);
+test("median takes the middle vote, or halfway between the two middle votes", () => {
+  assert.equal(median([5, 1, 3]), 3);
+  assert.equal(median([4, 1, 5, 2]), 3);
+  assert.equal(median([2, 3]), 2.5);
+  assert.equal(median([4]), 4);
+  assert.equal(median([]), 0);
 });
 
-test("only presenters are ranked, and a tie goes to the CEO's pick", () => {
+test("each category scores the median of everyone's votes, the CEO counting like anyone else", () => {
+  const rows = [...vote("Ben", "Ana", 5, 1, true), ...vote("Bo", "Ana", 3, 3), ...vote("Cy", "Ana", 4, 5)];
+  const [ana] = computeResults(rows, ["Ana"], CATS);
+  assert.deepEqual(ana.catBreakdown.map((c) => c.median), [4, 3]);
+  assert.equal(ana.total, 7);
+  assert.equal(ana.avgTotal, 7);
+  assert.equal(ana.voterAudit.length, 3);
+  assert.equal(ana.voterAudit[0].name, "Ben");
+});
+
+test("one extreme vote does not move the score", () => {
+  const fair = [...vote("Ben", "Ana", 4, 4, true), ...vote("Bo", "Ana", 4, 4), ...vote("Cy", "Ana", 4, 4)];
+  const sabotaged = [...vote("Ben", "Ana", 4, 4, true), ...vote("Bo", "Ana", 4, 4), ...vote("Cy", "Ana", 1, 1)];
+  assert.equal(computeResults(fair, ["Ana"], CATS)[0].total, 8);
+  assert.equal(computeResults(sabotaged, ["Ana"], CATS)[0].total, 8);
+});
+
+test("only presenters are ranked, and a tie on medians goes to the higher average", () => {
   const rows = [
-    ...vote("Ben", "Ana", 3, 3, true), ...vote("Cy", "Ana", 5, 5),
-    ...vote("Ben", "Bo", 5, 5, true), ...vote("Cy", "Bo", 3, 3),
+    ...vote("Ben", "Ana", 3, 3, true), ...vote("Cy", "Ana", 3, 3), ...vote("Di", "Ana", 3, 3),
+    ...vote("Ben", "Bo", 3, 3, true), ...vote("Cy", "Bo", 3, 3), ...vote("Di", "Bo", 5, 5),
+    ...vote("Ben", "Ed", 2, 2, true), ...vote("Cy", "Ed", 2, 2), ...vote("Di", "Ed", 2, 2),
     ...vote("Cy", "Ghost", 5, 5),
   ];
-  const ranked = computeResults(rows, ["Ana", "Bo"], CATS);
-  assert.deepEqual(ranked.map((r) => r.name), ["Bo", "Ana"]);
+  const ranked = computeResults(rows, ["Ana", "Bo", "Ed"], CATS);
+  assert.deepEqual(ranked.map((r) => r.name), ["Bo", "Ana", "Ed"]);
   assert.equal(ranked[0].total, ranked[1].total);
+  assert.deepEqual(ranked.map((r) => r.tied), [true, true, false]);
+});
+
+test("a vote for yourself is ignored", () => {
+  const rows = [...vote("Ana", "Ana", 5, 5), ...vote("Ben", "Ana", 2, 2, true), ...vote("Bo", "Ana", 2, 2)];
+  assert.equal(computeResults(rows, ["Ana"], CATS)[0].total, 4);
 });
 
 const names = (list) => list.map((r) => r.name);

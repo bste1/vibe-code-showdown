@@ -269,15 +269,16 @@ async function fullRun() {
   const ranked = computeResults(rows, presenters.slice(0, rounds), CATEGORIES);
   let scoreErrors = 0;
   for (const res of ranked) {
+    // Worked out separately from the app's code: the median of every vote, per category.
     const byVoter = expected[res.name];
-    const ceo = CATEGORIES.reduce((s, c) => s + byVoter[CEO][c.id], 0);
-    const team = CATEGORIES.reduce((s, c) => {
-      const vals = Object.entries(byVoter).filter(([n]) => n !== CEO).map(([, sc]) => sc[c.id]);
-      return s + vals.reduce((a, b) => a + b, 0) / vals.length;
+    const want = CATEGORIES.reduce((sum, c) => {
+      const vals = Object.values(byVoter).map((sc) => sc[c.id]).sort((a, b) => a - b);
+      const mid = Math.floor(vals.length / 2);
+      return sum + (vals.length % 2 ? vals[mid] : (vals[mid - 1] + vals[mid]) / 2);
     }, 0);
-    if (Math.abs(res.rawTotal - (ceo + team)) > 1e-9 || res.voterAudit.length !== voterCount - 2) scoreErrors++;
+    if (res.total !== want || res.voterAudit.length !== voterCount - 1) scoreErrors++;
   }
-  const sortedOk = ranked.every((x, i) => i === 0 || ranked[i - 1].rawTotal >= x.rawTotal);
+  const sortedOk = ranked.every((x, i) => i === 0 || ranked[i - 1].total > x.total || (ranked[i - 1].total === x.total && ranked[i - 1].rawAvg >= x.rawAvg));
   check("final scores match what was submitted", scoreErrors === 0 && sortedOk && ranked.length === rounds, `${ranked.length} presenters ranked`);
 
   const voteEventTotal = bots.reduce((s, b) => s + b.voteEvents, 0);
