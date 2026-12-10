@@ -184,6 +184,15 @@ const PRIZES = {
   2: { place: "Second Place", amount: "$2,500", color: "#2D4BFF" },
   3: { place: "Third Place", amount: "$1,000", color: "#8FA0FF" },
 };
+// The prize intro, one full screen each: scratch, count down, reveal.
+const PRIZE_STEPS = [
+  { key: "third", rank: 3, foil: "bronze", tag: "Third Place", question: "What does third place take home?", tease: "Third place takes home…", next: "Next: second place" },
+  { key: "second", rank: 2, foil: "silver", tag: "Second Place", question: "And second place?", tease: "Second place takes home…", next: "Next: the grand prize" },
+  { key: "first", rank: 1, foil: "gold", tag: "First Place", question: "The grand prize.", tease: "First place wins…", next: "One more thing…" },
+  { key: "shirt", rank: null, foil: "red", tag: "Everyone Else", question: "Surprise. Everyone is a winner.", sub: "Fourth place through last place: nobody goes home empty-handed.", tease: "Everyone else wins…", next: "See the full lineup" },
+];
+const PRIZE_SCRATCH_AT = 0.75; // about three swipes across the big foil
+
 const SHIRT_PRIZE = "Participation Trophy T-Shirt";
 
 const TIMER_CFG_KEY = "tk_timer_cfg";
@@ -279,88 +288,130 @@ function Confetti({ active }) {
   return <canvas ref={canvasRef} style={{ position: "fixed", inset: 0, pointerEvents: "none", zIndex: 9999 }} />;
 }
 
-/* ─── COUNTDOWN REVEAL (dramatic 3-2-1 with fizzle dissolve) ── */
-function CountdownReveal({ onComplete, label }) {
-  const [stage, setStage] = useState("label");
-  const [num, setNum] = useState(3);
-  const timerRef = useRef(null);
-  const onCompleteRef = useRef(onComplete);
+/* ─── BIG COUNTDOWN ──────────────────────────────────────────── */
+const BIG_COUNT_MS = 2000; // how long each of 3, 2, 1 stays up
+const DARK_BEAT_MS = 1300; // the held breath between "1" and the reveal
+
+// While a full-screen moment is up, the page behind it can't scroll (and shows no scrollbar).
+function useScrollLock() {
+  useEffect(() => {
+    const el = document.documentElement;
+    const before = el.style.overflow;
+    el.style.overflow = "hidden";
+    return () => {
+      el.style.overflow = before;
+    };
+  }, []);
+}
+
+/**
+ * Takes over the whole screen: 3, 2, 1, a dark beat, then onComplete.
+ * Runs once per mount, so the parent re-rendering can't restart the count.
+ */
+function BigCountdown({ label, color = "#FFFAD0", stepMs = BIG_COUNT_MS, onComplete }) {
+  const [beat, setBeat] = useState(3); // 3, 2, 1, then 0 for the dark beat
+  const done = useRef(onComplete);
+  useScrollLock();
 
   useEffect(() => {
-    onCompleteRef.current = onComplete;
+    done.current = onComplete;
   });
 
-  // Runs once per mount. The parent re-renders often (polling, confetti
-  // switching off), and restarting on each render made the count jump back to 3.
   useEffect(() => {
-    const seq = [
-      () => setStage("counting"),
-      () => setNum(3),
-      1300,
-      () => setNum(2),
-      1300,
-      () => setNum(1),
-      1300,
-      () => setStage("fizzle"),
-      1100,
-      () => onCompleteRef.current(),
+    const timers = [
+      setTimeout(() => setBeat(2), stepMs),
+      setTimeout(() => setBeat(1), stepMs * 2),
+      setTimeout(() => setBeat(0), stepMs * 3),
+      setTimeout(() => done.current(), stepMs * 3 + DARK_BEAT_MS),
     ];
-    let i = 0;
-    const next = () => {
-      if (i >= seq.length) return;
-      const step = seq[i];
-      i++;
-      if (typeof step === "function") { step(); next(); }
-      else { timerRef.current = setTimeout(next, step); }
-    };
-    timerRef.current = setTimeout(next, 1200);
-    return () => clearTimeout(timerRef.current);
-  }, []);
-
-  if (stage === "label") {
-    return (
-      <div style={{ padding: 60, textAlign: "center" }}>
-        <div style={{ fontFamily: "var(--font-mono)", fontSize: 16, fontWeight: 700, letterSpacing: 4, color: "#FFFAD0", textTransform: "uppercase", animation: "tkBlink 1.2s ease-in-out infinite" }}>{label}</div>
-      </div>
-    );
-  }
-
-  if (stage === "fizzle") {
-    return (
-      <div style={{ position: "relative", padding: 60, textAlign: "center", overflow: "hidden" }}>
-        <div style={{
-          position: "absolute", inset: 0,
-          background: "radial-gradient(circle, rgba(0,17,255,0.35) 0%, transparent 70%)",
-          animation: "fireworkBurst 1s ease-out forwards",
-        }} />
-        <div style={{
-          fontFamily: "var(--font-mono)",
-          fontSize: 48, fontWeight: 700, letterSpacing: 10,
-          background: "linear-gradient(90deg, #0011FF, #FFFAD0, #0011FF)",
-          backgroundSize: "200%", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent",
-          animation: "textShine 1s linear infinite",
-          textShadow: "none",
-        }}>REVEAL</div>
-      </div>
-    );
-  }
+    return () => timers.forEach(clearTimeout);
+  }, [stepMs]);
 
   return (
-    <div style={{ padding: 50, textAlign: "center", position: "relative" }}>
-      <div style={{ fontFamily: "var(--font-mono)", fontSize: 12, fontWeight: 700, letterSpacing: 4, color: "rgba(255,250,208,0.3)", textTransform: "uppercase", marginBottom: 16 }}>{label}</div>
-      <div key={num} style={{
-        fontFamily: "var(--font-mono)",
-        fontSize: 160, fontWeight: 700, lineHeight: 1,
-        color: "transparent",
-        background: `linear-gradient(180deg, #FFFAD0, ${num === 1 ? "#0011FF" : num === 2 ? "#8FA0FF" : "#FFFAD0"})`,
-        WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent",
-        animation: "bounceIn 0.5s ease",
-        filter: `drop-shadow(0 0 ${60 - num * 15}px rgba(0,17,255,${0.4 + (3 - num) * 0.2}))`,
-      }}>{num}</div>
-      <div style={{
-        position: "absolute", inset: 0, pointerEvents: "none",
-        background: `radial-gradient(circle, rgba(0,17,255,${0.05 + (3 - num) * 0.05}) 0%, transparent 60%)`,
-      }} />
+    <div
+      role="status"
+      data-beat={beat}
+      aria-label={beat ? `Revealing in ${beat}` : "Revealing now"}
+      style={{ position: "fixed", inset: 0, zIndex: 9000, background: "#000", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}
+    >
+      <div style={{ position: "absolute", top: "7vh", left: 0, right: 0, padding: "0 20px", textAlign: "center", fontFamily: "var(--font-mono)", fontWeight: 700, fontSize: "clamp(14px, 2.2vw, 30px)", letterSpacing: "0.35em", color: "rgba(255,250,208,0.6)", textTransform: "uppercase" }}>
+        {label}
+      </div>
+      {beat > 0 ? (
+        <>
+          <div key={`ring-${beat}`} className="tk-count-ring" style={{ borderColor: color, animationDuration: `${stepMs}ms` }} />
+          <div
+            key={beat}
+            className="tk-count-num"
+            style={{ fontFamily: "var(--font-mono)", fontWeight: 700, fontSize: "min(64vh, 48vw)", lineHeight: 1, color, textShadow: `0 0 90px ${color}`, animationDuration: `${stepMs}ms` }}
+          >
+            {beat}
+          </div>
+        </>
+      ) : (
+        <div style={{ fontFamily: "var(--font-mono)", fontWeight: 700, fontSize: "clamp(22px, 4vw, 54px)", letterSpacing: "0.6em", color: "rgba(255,250,208,0.55)", animation: "tkBlink 0.6s steps(1) infinite" }}>
+          · · ·
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Full-screen moment for a cash place or last place, after its countdown. */
+function PlaceSplash({ tag, name, color, score, amount, penalty, quote, onClose }) {
+  useScrollLock();
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${tag}: ${name}`}
+      style={{ position: "fixed", inset: 0, zIndex: 9000, background: `radial-gradient(ellipse at 50% 45%, ${color}26, #050505 70%)`, backgroundColor: "#050505", overflowY: "auto" }}
+    >
+      <div className="tk-flash" />
+      <div className="tk-shake" style={{ minHeight: "100%", boxSizing: "border-box", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "clamp(8px, 2.2vh, 28px)", padding: "clamp(16px, 4vh, 48px) 24px", textAlign: "center" }}>
+        <div style={{ fontFamily: "var(--font-mono)", fontWeight: 700, fontSize: "clamp(14px, 2.4vw, 34px)", letterSpacing: "0.4em", color, textTransform: "uppercase" }}>
+          {tag}
+        </div>
+        <div className="tk-prize-slam" style={{ fontFamily: "var(--font-display)", fontWeight: 500, fontSize: "clamp(64px, min(15vw, 26vh), 300px)", lineHeight: 0.95, letterSpacing: "-0.02em", color: "#FFFAD0", textShadow: `0 0 90px ${color}` }}>
+          {name}
+        </div>
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: "clamp(13px, 1.6vw, 22px)", letterSpacing: "0.25em", color: "rgba(255,250,208,0.55)" }}>
+          {score} / 25 PTS
+        </div>
+        {amount && (
+          <div className="tk-fade-late" style={{ animationDelay: "0.9s" }}>
+            <div style={{ fontFamily: "var(--font-mono)", fontSize: "clamp(11px, 1.3vw, 16px)", letterSpacing: "0.4em", color: "rgba(255,250,208,0.5)", textTransform: "uppercase" }}>Wins</div>
+            <div style={{ fontFamily: "var(--font-display)", fontWeight: 500, fontSize: "clamp(56px, min(11vw, 20vh), 200px)", lineHeight: 1, color: "#FFFAD0" }}>{amount}</div>
+          </div>
+        )}
+        {quote && (
+          <div className="tk-fade-late" style={{ animationDelay: "0.9s", fontFamily: "var(--font-display)", fontStyle: "italic", fontSize: "clamp(18px, 2.4vw, 34px)", color: "rgba(255,250,208,0.8)", maxWidth: 900 }}>
+            {quote}
+          </div>
+        )}
+        {penalty && (
+          <div className="tk-fade-late" style={{ animationDelay: "1.8s", maxWidth: 1000, padding: "clamp(14px, 2.4vh, 28px) clamp(18px, 3vw, 44px)", border: "2px solid rgba(255,2,2,0.6)", background: "rgba(255,2,2,0.12)", borderRadius: 6 }}>
+            <div style={{ fontFamily: "var(--font-mono)", fontWeight: 700, fontSize: "clamp(11px, 1.3vw, 16px)", letterSpacing: "0.4em", color: "#FF0202", textTransform: "uppercase", marginBottom: 8 }}>{name} must eat</div>
+            <div style={{ fontFamily: "var(--font-display)", fontSize: "clamp(24px, min(4.4vw, 7vh), 68px)", lineHeight: 1.15, color: "#FFFAD0" }}>{penalty}</div>
+          </div>
+        )}
+        <button
+          autoFocus
+          onClick={onClose}
+          className="tk-fade-late"
+          style={{ animationDelay: "2.6s", marginTop: 8, background: "transparent", color: "rgba(255,250,208,0.75)", border: "1px solid rgba(255,250,208,0.35)", borderRadius: 4, padding: "12px 30px", fontFamily: "var(--font-mono)", fontWeight: 700, fontSize: 13, letterSpacing: 2, textTransform: "uppercase", cursor: "pointer" }}
+        >
+          Back to the board
+        </button>
+      </div>
     </div>
   );
 }
@@ -799,15 +850,17 @@ const SCRATCH_DONE_AT = 0.45;
  * A foil strip the host rubs off with a mouse or finger. Once enough of it
  * is gone (about two good swipes) the rest clears and onComplete fires, once.
  */
-function ScratchCard({ width, height, onComplete, label, color = "gold", disabled = false }) {
+function ScratchCard({ width, height, onComplete, label, color = "gold", disabled = false, big = false, doneAt = SCRATCH_DONE_AT, under }) {
   const canvasRef = useRef(null);
   const drawing = useRef(false);
   const last = useRef(null);
   const doneRef = useRef(false);
-  const live = useRef({ onComplete, disabled });
+  const live = useRef({ onComplete, disabled, doneAt });
+  // The big version is a stage piece: text, speckle and brush scale with it.
+  const k = big ? height / 100 : 1;
 
   useEffect(() => {
-    live.current = { onComplete, disabled };
+    live.current = { onComplete, disabled, doneAt };
   });
 
   // Paint the foil once. It used to repaint whenever the page re-rendered,
@@ -831,32 +884,32 @@ function ScratchCard({ width, height, onComplete, label, color = "gold", disable
     ctx.fillRect(0, 0, width, height);
 
     // Speckle, laid out from the index so it is the same on every paint.
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 80 * k; i++) {
       const x = ((i * 0.7548776662) % 1) * width;
       const y = ((i * 0.569840291) % 1) * height;
       ctx.beginPath();
-      ctx.arc(x, y, 1 + (i % 3), 0, Math.PI * 2);
+      ctx.arc(x, y, (1 + (i % 3)) * Math.sqrt(k), 0, Math.PI * 2);
       ctx.fillStyle = `rgba(255,255,255,${0.12 + (i % 5) * 0.06})`;
       ctx.fill();
     }
 
     ctx.fillStyle = pal.ink;
     ctx.textAlign = "center";
-    ctx.font = 'bold 24px "Space Mono", monospace';
-    ctx.fillText(label, width / 2, height / 2 + 2);
-    ctx.font = 'bold 12px "Space Mono", monospace';
-    ctx.fillText("SCRATCH TO REVEAL  >>>>>>>", width / 2, height / 2 + 26);
+    ctx.font = `bold ${24 * k}px "Space Mono", monospace`;
+    ctx.fillText(label, width / 2, height / 2 + 2 * k);
+    ctx.font = `bold ${12 * k}px "Space Mono", monospace`;
+    ctx.fillText("SCRATCH TO REVEAL  >>>>>>>", width / 2, height / 2 + 26 * k);
 
     ctx.strokeStyle = "rgba(255,255,255,0.2)";
-    ctx.lineWidth = 1;
-    ctx.setLineDash([8, 8]);
-    ctx.strokeRect(10, 10, width - 20, height - 20);
+    ctx.lineWidth = Math.sqrt(k);
+    ctx.setLineDash([8 * k, 8 * k]);
+    ctx.strokeRect(10 * k, 10 * k, width - 20 * k, height - 20 * k);
     ctx.setLineDash([]);
-  }, [width, height, color, label]);
+  }, [width, height, color, label, k]);
 
   const rub = (x, y) => {
     const ctx = canvasRef.current.getContext("2d");
-    const r = 26;
+    const r = 26 * k;
     const g = ctx.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, "rgba(0,0,0,1)");
     g.addColorStop(1, "rgba(0,0,0,0)");
@@ -876,7 +929,7 @@ function ScratchCard({ width, height, onComplete, label, color = "gold", disable
     ctx.globalCompositeOperation = "destination-out";
     // Fill in between samples so a fast swipe leaves a line, not dots.
     const from = last.current || { x, y };
-    const steps = Math.max(1, Math.ceil(Math.hypot(x - from.x, y - from.y) / 14));
+    const steps = Math.max(1, Math.ceil(Math.hypot(x - from.x, y - from.y) / (14 * k)));
     for (let i = 1; i <= steps; i++) {
       rub(from.x + ((x - from.x) * i) / steps, from.y + ((y - from.y) * i) / steps);
     }
@@ -889,7 +942,7 @@ function ScratchCard({ width, height, onComplete, label, color = "gold", disable
     for (let i = 3; i < data.length; i += 16) {
       if (data[i] < 128) cleared++;
     }
-    if (cleared / (data.length / 16) > SCRATCH_DONE_AT) {
+    if (cleared / (data.length / 16) > live.current.doneAt) {
       doneRef.current = true;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       live.current.onComplete();
@@ -902,9 +955,9 @@ function ScratchCard({ width, height, onComplete, label, color = "gold", disable
   };
 
   return (
-    <div style={{ position: "relative", width: "100%", height, overflow: "hidden", background: "rgba(0,0,0,0.5)" }}>
+    <div style={{ position: "relative", width: "100%", ...(big ? { aspectRatio: `${width} / ${height}` } : { height }), overflow: "hidden", background: "rgba(0,0,0,0.5)" }}>
       <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "var(--font-mono)", fontSize: 12, letterSpacing: 4, color: "rgba(255,250,208,0.35)", textTransform: "uppercase" }}>
-        Keep scratching…
+        {under || "Keep scratching…"}
       </div>
       <canvas
         ref={canvasRef}
@@ -928,6 +981,8 @@ function ScratchCard({ width, height, onComplete, label, color = "gold", disable
     </div>
   );
 }
+
+const CARD_COUNT_MS = 1300; // per number, for the places without a prize or a penalty
 
 /** The 3, 2, 1 that plays inside a results card between the scratch and the name. */
 function CardCountdown({ stepMs, color, onComplete }) {
@@ -1454,7 +1509,9 @@ export default function VibeShowdown() {
   const [allRevealed, setAllRevealed] = useState(false);
   // 1 button, 2 countdown, 3 shown — for 3rd place; 3-5 for 2nd; 5-7 for 1st;
   // then 7 teaser, 8 countdown, 9 shown for the everyone-else surprise.
-  const [prizePhase, setPrizePhase] = useState(0);
+  const [prizeStep, setPrizeStep] = useState(0); // index into PRIZE_STEPS; past the end is the lineup
+  const [prizeStage, setPrizeStage] = useState("sealed"); // sealed, count, shown
+  const [splashIdx, setSplashIdx] = useState(-1); // the result getting its full-screen moment
   const [confetti, setConfetti] = useState(false);
   const [unicorns, setUnicorns] = useState(false);
   const [sadRain, setSadRain] = useState(false);
@@ -2045,13 +2102,16 @@ export default function VibeShowdown() {
     });
   }, [phase]);
 
-  // Keep the prize being revealed in the middle of the screen.
+  // Each prize screen starts at the top.
   useEffect(() => {
-    if (phase !== "prizes") return;
-    const idx = prizePhase >= 7 ? 3 : Math.max(0, Math.floor((prizePhase - 1) / 2));
-    const el = document.getElementById(`prize-card-${idx}`);
-    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [phase, prizePhase]);
+    if (phase === "prizes") window.scrollTo(0, 0);
+  }, [phase, prizeStep, prizeStage]);
+
+  function startPrizeIntro() {
+    setPrizeStep(0);
+    setPrizeStage("sealed");
+    setPhase("prizes");
+  }
 
   /** Confetti for `ms`. One shared timer, so overlapping calls extend instead of cutting short. */
   function celebrate(ms, big = false) {
@@ -2117,8 +2177,7 @@ export default function VibeShowdown() {
       return;
     }
     setSessionLocked(true);
-    setPrizePhase(1);
-    setPhase("prizes");
+    startPrizeIntro();
   }
 
   // After a host refresh mid-intro: names are already locked, so pick up from here.
@@ -2127,8 +2186,7 @@ export default function VibeShowdown() {
       setPhase("spin");
       return;
     }
-    setPrizePhase(1);
-    setPhase("prizes");
+    startPrizeIntro();
   }
 
   function startSpinFromPrizes() {
@@ -2294,7 +2352,8 @@ export default function VibeShowdown() {
 
   /* ── Results reveal: one card at a time. Scratch, then 3, 2, 1, then the name. ── */
   function startReveal(idx) {
-    if (countingIdx !== -1 || revealed[idx]) return;
+    // One at a time: nothing starts while a count is running or a winner is still up on screen.
+    if (countingIdx !== -1 || splashIdx !== -1 || revealed[idx]) return;
     setCountingIdx(idx);
   }
 
@@ -2312,10 +2371,12 @@ export default function VibeShowdown() {
       localStorage.setItem(revealedKey(sessionId), JSON.stringify(results.filter((_, i) => next[i]).map((r) => r.name)));
     } catch { /* not saved: a refresh would reseal the cards */ }
     const prizeRank = results[idx]?.prizeRank;
-    if (idx === results.length - 1 && results.length > 1) {
+    const cameLast = idx === results.length - 1 && results.length > 1;
+    if (cameLast) {
       setSadRain(true);
-      setTimeout(() => setSadRain(false), 4000);
+      setTimeout(() => setSadRain(false), 6000);
     }
+    if (prizeRank || cameLast) setSplashIdx(idx);
     if (prizeRank === 1) celebrate(7000, true);
     else if (prizeRank) celebrate(3500);
     if (next.every(Boolean)) {
@@ -2350,7 +2411,9 @@ export default function VibeShowdown() {
     liveRef.current = freshLive(0);
     setLive(liveRef.current);
     setWantHand(null);
-    setPrizePhase(0);
+    setPrizeStep(0);
+    setPrizeStage("sealed");
+    setSplashIdx(-1);
     setSessionId(null);
     setActiveVoter(null);
     setIsCeo(true);
@@ -2932,127 +2995,162 @@ export default function VibeShowdown() {
   }
 
   /* ═══════════════════════════════════════════════════════════════
-     PHASE: PRIZES — Host reveals what's on the line, third place up to first,
-     then the surprise for everyone else
+     PHASE: PRIZES — One prize per screen, third place up to first, then the
+     surprise for everyone else. Each one: scratch the foil, the countdown
+     takes over the screen, then the prize fills it.
   ═══════════════════════════════════════════════════════════════ */
   if (phase === "prizes") {
-    const steps = [
-      { rank: 3, cta: "Reveal third place prize", label: "Third place takes home…" },
-      { rank: 2, cta: "Reveal second place prize", label: "Second place takes home…" },
-      { rank: 1, cta: "Reveal the grand prize", label: "And first place wins…" },
-    ];
-    const card = (lit, color) => ({
-      borderRadius: 6,
-      padding: 28,
+    const step = PRIZE_STEPS[prizeStep];
+    const stage = {
+      position: "relative",
+      zIndex: 1,
+      minHeight: "100vh",
+      boxSizing: "border-box",
+      display: "flex",
+      flexDirection: "column",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: "clamp(12px, 2.4vh, 30px)",
+      padding: "clamp(28px, 6vh, 56px) 24px clamp(20px, 4vh, 40px)", // sized off the height so each screen fits a laptop
       textAlign: "center",
-      border: `1px solid ${lit ? color : "rgba(0,17,255,0.45)"}`,
-      background: lit ? "rgba(255,250,208,0.05)" : "rgba(255,250,208,0.03)",
-      boxShadow: lit ? `0 0 40px ${color}40` : "none",
-      animation: "bounceIn 0.6s ease",
-      transition: "border-color 0.4s, box-shadow 0.4s",
-    });
-    const tag = { fontFamily: "var(--font-mono)", fontSize: 12, fontWeight: 700, letterSpacing: 4, textTransform: "uppercase", marginBottom: 16 };
-    const cta = { ...S.btn(), fontSize: 18, padding: "18px 44px", animation: "pulse 2s ease-in-out infinite", boxShadow: "0 8px 40px rgba(0,17,255,0.45)" };
-
-    return (
+    };
+    const tag = { fontFamily: "var(--font-mono)", fontWeight: 700, fontSize: "clamp(14px, 2.2vw, 30px)", letterSpacing: "0.4em", textTransform: "uppercase" };
+    const cta = { ...S.btn(), fontSize: 18, padding: "18px 44px", boxShadow: "0 8px 40px rgba(0,17,255,0.45)" };
+    const shell = (children) => (
       <div style={S.root}>
         <StarBg />
         {ceoResetBtn}
         <Confetti active={confetti} />
         <UnicornCelebration active={unicorns} />
-        <div className="tk-page" style={S.page}>
-          <div style={{ textAlign: "center", marginBottom: 36 }}>
-            <div style={{ marginBottom: 14 }}><TechTag color="#FF0202">The Bribes 😈</TechTag></div>
-            <h1 style={{ ...S.title, fontSize: "clamp(34px, 7vw, 52px)", margin: 0 }}>What You're Playing For</h1>
-            <p style={{ color: "rgba(255,250,208,0.45)", fontSize: 13, margin: "10px 0 0", fontFamily: "var(--font-mono)", letterSpacing: 1 }}>
-              THREE CASH PRIZES. THIRD PLACE FIRST.
-            </p>
-          </div>
-
-          <div style={{ maxWidth: 740, margin: "0 auto", display: "flex", flexDirection: "column", gap: 24 }}>
-            {steps.map((step, i) => {
-              const start = 1 + i * 2; // button, then countdown, then shown
-              if (prizePhase < start) return null;
-              const prize = PRIZES[step.rank];
-              const shown = prizePhase >= start + 2;
-              return (
-                <div key={step.rank} id={`prize-card-${i}`} style={card(shown, prize.color)}>
-                  <div style={{ ...tag, color: shown ? prize.color : "rgba(255,250,208,0.5)" }}>{prize.place}</div>
-                  {prizePhase === start && (
-                    <button onClick={() => setPrizePhase(start + 1)} style={cta}>{step.cta}</button>
-                  )}
-                  {prizePhase === start + 1 && (
-                    <CountdownReveal
-                      key={step.rank}
-                      label={step.label}
-                      onComplete={() => {
-                        setPrizePhase(start + 2);
-                        celebrate(step.rank === 1 ? 9000 : 4500, step.rank === 1);
-                      }}
-                    />
-                  )}
-                  {shown && (
-                    <div style={{ animation: "bounceIn 0.8s ease" }}>
-                      <div style={{ fontFamily: "var(--font-display)", fontWeight: 500, fontSize: step.rank === 1 ? 120 : 84, lineHeight: 1, letterSpacing: "-2px", color: "#FFFAD0" }}>
-                        {prize.amount}
-                      </div>
-                      <div style={{ marginTop: 12, fontFamily: "var(--font-mono)", fontSize: 12, letterSpacing: 3, color: "rgba(255,250,208,0.5)", textTransform: "uppercase" }}>
-                        Cash
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-
-            {/* The surprise: everyone else wins too */}
-            {prizePhase >= 7 && (
-              <div id="prize-card-3" style={card(prizePhase >= 9, "#02FF06")}>
-                <div style={{ ...tag, color: "#02FF06" }}>One more thing</div>
-                {prizePhase === 7 && (
-                  <>
-                    <div style={{ ...S.title, fontSize: 40, marginBottom: 10 }}>Surprise. Everyone is a winner.</div>
-                    <p style={{ color: "rgba(255,250,208,0.55)", fontSize: 15, margin: "0 0 22px" }}>
-                      Fourth place through last place: nobody goes home empty-handed.
-                    </p>
-                    <button onClick={() => setPrizePhase(8)} style={cta}>Reveal what everyone else wins</button>
-                  </>
-                )}
-                {prizePhase === 8 && (
-                  <CountdownReveal
-                    key="shirt"
-                    label="Everyone else wins…"
-                    onComplete={() => {
-                      setPrizePhase(9);
-                      celebrate(6000);
-                    }}
-                  />
-                )}
-                {prizePhase >= 9 && (
-                  <div>
-                    <ShirtReveal />
-                    <div style={{ ...S.title, fontSize: 40, marginTop: 18 }}>{SHIRT_PRIZE}</div>
-                    <p style={{ color: "rgba(255,250,208,0.55)", fontSize: 15, margin: "10px 0 0" }}>
-                      For everyone outside the top three. You showed up. Here is a shirt that says so.
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {prizePhase >= 9 && (
-              <div style={{ textAlign: "center", marginTop: 8 }}>
-                <div style={{ fontFamily: "var(--font-mono)", fontSize: 12, letterSpacing: 1.5, color: "rgba(255,250,208,0.5)", textTransform: "uppercase", marginBottom: 18 }}>
-                  1st {PRIZES[1].amount} · 2nd {PRIZES[2].amount} · 3rd {PRIZES[3].amount} · Everyone else: the shirt
-                </div>
-                <button onClick={startSpinFromPrizes} style={{ ...cta, fontSize: 20, padding: "20px 56px" }}>
-                  Let's Spin the Wheel
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
+        {children}
       </div>
+    );
+
+    // After the last reveal: everything on one screen, then on to the wheel.
+    if (!step) {
+      return shell(
+        <div style={stage}>
+          <TechTag color="#FF0202">The Bribes 😈</TechTag>
+          <h1 style={{ ...S.title, fontSize: "clamp(34px, min(6vw, 9vh), 72px)", margin: 0 }}>What You're Playing For</h1>
+          <div>
+            <div style={{ ...tag, color: PRIZES[1].color }}>First Place</div>
+            <div style={{ fontFamily: "var(--font-display)", fontWeight: 500, fontSize: "clamp(80px, min(15vw, 22vh), 240px)", lineHeight: 1, letterSpacing: "-0.03em", color: "#FFFAD0", textShadow: "0 0 80px rgba(255,250,208,0.35)" }}>
+              {PRIZES[1].amount}
+            </div>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "12px clamp(28px, 7vw, 110px)" }}>
+            {[2, 3].map((rank) => (
+              <div key={rank}>
+                <div style={{ ...tag, fontSize: "clamp(12px, 1.5vw, 20px)", color: "#8FA0FF" }}>{PRIZES[rank].place}</div>
+                <div style={{ fontFamily: "var(--font-display)", fontWeight: 500, fontSize: "clamp(48px, min(8vw, 12vh), 130px)", lineHeight: 1, color: "#FFFAD0" }}>{PRIZES[rank].amount}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap", justifyContent: "center" }}>
+            {SHIRT_IMAGES.map((img) => (
+              <img key={img.side} src={img.src} alt={img.alt} style={{ height: "clamp(64px, 11vh, 120px)", aspectRatio: "1 / 1", objectFit: "contain", background: "#fff", borderRadius: 6 }} />
+            ))}
+            <div style={{ textAlign: "left" }}>
+              <div style={{ ...tag, fontSize: "clamp(12px, 1.5vw, 20px)", color: "#02FF06" }}>Everyone Else</div>
+              <div style={{ fontFamily: "var(--font-display)", fontSize: "clamp(20px, 2.6vw, 38px)", color: "#FFFAD0" }}>{SHIRT_PRIZE}</div>
+            </div>
+          </div>
+          <button onClick={startSpinFromPrizes} style={{ ...cta, fontSize: 20, padding: "20px 56px", animation: "pulse 2s ease-in-out infinite" }}>
+            Let's Spin the Wheel
+          </button>
+        </div>
+      );
+    }
+
+    const prize = step.rank ? PRIZES[step.rank] : null;
+    const color = prize ? (step.rank === 1 ? "#FFD700" : prize.color) : "#02FF06";
+    const startCount = () => {
+      if (prizeStage === "sealed") setPrizeStage("count");
+    };
+    const nextPrize = () => {
+      setPrizeStep(prizeStep + 1);
+      setPrizeStage("sealed");
+    };
+
+    return shell(
+      <>
+        {prizeStage === "count" && (
+          <BigCountdown
+            key={step.key}
+            label={step.tease}
+            color={color}
+            onComplete={() => {
+              setPrizeStage("shown");
+              celebrate(step.rank === 1 ? 10000 : 5500, step.rank === 1);
+            }}
+          />
+        )}
+        {prizeStage === "shown" && <div key={step.key} className="tk-flash" />}
+
+        <div style={stage}>
+          <div aria-label={`Prize ${prizeStep + 1} of ${PRIZE_STEPS.length}`} style={{ display: "flex", gap: 10 }}>
+            {PRIZE_STEPS.map((p, i) => (
+              <div key={p.key} style={{ width: 34, height: 4, background: i < prizeStep || (i === prizeStep && prizeStage === "shown") ? "#FFFAD0" : i === prizeStep ? color : "rgba(255,250,208,0.18)" }} />
+            ))}
+          </div>
+
+          {prizeStage !== "shown" ? (
+            <>
+              <div style={{ ...tag, color }}>{step.tag}</div>
+              <h1 style={{ ...S.title, fontSize: "clamp(38px, min(7vw, 11vh), 104px)", lineHeight: 1, margin: 0 }}>{step.question}</h1>
+              {step.sub && (
+                <p style={{ color: "rgba(255,250,208,0.6)", fontSize: "clamp(15px, 1.8vw, 24px)", margin: 0 }}>{step.sub}</p>
+              )}
+              <div style={{ width: "min(980px, 100%, 100vh)", borderRadius: 8, overflow: "hidden", border: `2px solid ${color}`, boxShadow: `0 0 70px ${color}55`, animation: "pulse 2.4s ease-in-out infinite" }}>
+                <ScratchCard
+                  key={step.key}
+                  big
+                  width={1000}
+                  height={380}
+                  color={step.foil}
+                  label={step.tag.toUpperCase()}
+                  doneAt={PRIZE_SCRATCH_AT}
+                  disabled={prizeStage !== "sealed"}
+                  under={<span style={{ fontFamily: "var(--font-display)", fontSize: "clamp(90px, 18vw, 260px)", letterSpacing: 0, color: "rgba(255,250,208,0.5)" }}>?</span>}
+                  onComplete={startCount}
+                />
+              </div>
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: "clamp(11px, 1.3vw, 16px)", letterSpacing: "0.3em", color: "rgba(255,250,208,0.5)", textTransform: "uppercase" }}>
+                Scratch it off. Keep going.
+              </div>
+              <button type="button" onClick={startCount} style={{ ...liveBtn("transparent", "rgba(255,250,208,0.45)"), fontSize: 11 }}>
+                Reveal without scratching
+              </button>
+            </>
+          ) : (
+            <div key={step.key} className="tk-shake" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "clamp(10px, 2.4vh, 28px)", width: "100%" }}>
+              <div style={{ ...tag, color }}>{prize ? `${prize.place} wins` : "Everyone else wins"}</div>
+              {prize ? (
+                <>
+                  <div
+                    className="tk-prize-slam"
+                    style={{ fontFamily: "var(--font-display)", fontWeight: 500, fontSize: step.rank === 1 ? "min(27vw, 56vh)" : "min(23vw, 48vh)", lineHeight: 0.95, letterSpacing: "-0.03em", color: "#FFFAD0", textShadow: `0 0 100px ${color}` }}
+                  >
+                    {prize.amount}
+                  </div>
+                  <div style={{ ...tag, fontSize: "clamp(13px, 1.8vw, 24px)", color: "rgba(255,250,208,0.55)" }}>Cash</div>
+                </>
+              ) : (
+                <div className="tk-prize-slam" style={{ width: "100%" }}>
+                  <div style={{ width: "min(860px, 100%, 76vh)", margin: "0 auto" }}>
+                    <ShirtReveal />
+                  </div>
+                  <div style={{ ...S.title, fontSize: "clamp(30px, min(5vw, 8vh), 64px)", marginTop: 14 }}>{SHIRT_PRIZE}</div>
+                  <p style={{ color: "rgba(255,250,208,0.6)", fontSize: "clamp(14px, 1.6vw, 20px)", margin: "10px 0 0" }}>
+                    For everyone outside the top three. You showed up. Here is a shirt that says so.
+                  </p>
+                </div>
+              )}
+              <button onClick={nextPrize} className="tk-fade-late" style={{ ...cta, marginTop: 6 }}>{step.next}</button>
+            </div>
+          )}
+        </div>
+      </>
     );
   }
 
@@ -3379,6 +3477,20 @@ export default function VibeShowdown() {
     const FOIL_BY_PRIZE = { 1: "gold", 2: "silver", 3: "bronze" };
 
     const revealedCount = revealed.filter(Boolean).length;
+    const isLastIdx = (i) => i === results.length - 1 && results.length > 1;
+
+    // Cash places and last place count down on the whole screen, then get a
+    // screen to themselves. Everyone else counts down inside their card.
+    const counting = countingIdx !== -1 ? results[countingIdx] : null;
+    const countingPrize = counting?.prizeRank ? PRIZES[counting.prizeRank] : null;
+    const countingBig = !!counting && (!!countingPrize || isLastIdx(countingIdx));
+    const splash = splashIdx !== -1 ? results[splashIdx] : null;
+    const splashPrize = splash?.prizeRank ? PRIZES[splash.prizeRank] : null;
+    const closeSplash = () => {
+      const el = document.getElementById(`result-card-${splashIdx}`);
+      setSplashIdx(-1);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+    };
 
     return (
       <div style={S.root}>
@@ -3387,6 +3499,27 @@ export default function VibeShowdown() {
         <Confetti active={confetti} />
         <UnicornCelebration active={unicorns} />
         <SadRain active={sadRain} />
+        {countingBig && (
+          <BigCountdown
+            key={countingIdx}
+            label={countingPrize ? `${countingPrize.place} · ${countingPrize.amount} goes to…` : "And in last place…"}
+            color={countingPrize ? RANK_STYLES[results[countingIdx].prizeRank - 1].labelColor : "#FF0202"}
+            onComplete={() => revealSlot(countingIdx)}
+          />
+        )}
+        {splash && (
+          <PlaceSplash
+            key={splash.name}
+            tag={splashPrize ? splashPrize.place : "Last Place"}
+            name={splash.name}
+            color={splashPrize ? (splash.prizeRank === 1 ? "#FFD700" : RANK_STYLES[splash.prizeRank - 1].labelColor) : "#FF0202"}
+            score={splash.total}
+            amount={splashPrize ? splashPrize.amount : null}
+            quote={splashPrize ? null : SAD_QUOTES[splash.name.length % SAD_QUOTES.length]}
+            penalty={splashPrize ? null : penalties[splash.name]}
+            onClose={closeSplash}
+          />
+        )}
         <div className="tk-page" style={S.page}>
           <div style={{ textAlign: "center", marginBottom: 28 }}>
             <div style={{ display: "flex", justifyContent: "center", marginBottom: 14 }}>
@@ -3405,7 +3538,7 @@ export default function VibeShowdown() {
               <button
                 type="button"
                 onClick={revealNext}
-                disabled={countingIdx !== -1}
+                disabled={countingIdx !== -1 || splashIdx !== -1}
                 style={{ ...liveBtn("transparent", "rgba(255,250,208,0.6)"), marginTop: 14, opacity: countingIdx !== -1 ? 0.4 : 1 }}
               >
                 Reveal next without scratching
@@ -3418,7 +3551,7 @@ export default function VibeShowdown() {
               const isRev = revealed[i];
               const counting = countingIdx === i;
               const place = i + 1;
-              const isLast = i === results.length - 1 && results.length > 1;
+              const isLast = isLastIdx(i);
               const prize = r.prizeRank ? PRIZES[r.prizeRank] : null;
               const rs = r.prizeRank ? RANK_STYLES[r.prizeRank - 1] : isLast ? LAST_STYLE : null;
               const foil = FOIL_BY_PRIZE[r.prizeRank] || (isLast ? "red" : "blue");
@@ -3449,18 +3582,15 @@ export default function VibeShowdown() {
                       height={100}
                       color={foil}
                       label={foilLabel}
-                      disabled={countingIdx !== -1}
+                      disabled={countingIdx !== -1 || splashIdx !== -1}
                       onComplete={() => startReveal(i)}
                     />
                   )}
 
-                  {counting && (
-                    <CardCountdown
-                      stepMs={prize || isLast ? 1200 : 800}
-                      color={rs ? rs.labelColor : "#FFFAD0"}
-                      onComplete={() => revealSlot(i)}
-                    />
+                  {counting && !countingBig && (
+                    <CardCountdown stepMs={CARD_COUNT_MS} color="#FFFAD0" onComplete={() => revealSlot(i)} />
                   )}
+                  {counting && countingBig && <div style={{ height: 100 }} />}
 
                   {isRev && (
                     <div style={{ padding: 20, animation: "bounceIn 0.7s ease" }}>
