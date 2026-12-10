@@ -117,17 +117,33 @@ const INITIAL_PEOPLE = [
   "Violex",
 ];
 
+// Sent in on show day (Dec 10). Also applied over a list the host's browser
+// saved before these arrived: see loadPenalties.
+const PENALTIES_REV = 2;
+const REV2_PENALTIES = {
+  "Rod": "Balut",
+  "Jenny": "Silkworm pupae",
+  "Alexandru": "Sardinia's Casu Marzu (maggot cheese)",
+  "Jonah": "1/2 lb maggot cheese + 1/2 lb blue cheese",
+  "Andrea": "4 skewers of grilled coagulated pig's blood (unseasoned)",
+  "Claude": "Papaitan (bitter innards soup with bile)",
+  "Kelvin": "Sardinia's Casu Marzu (maggot cheese) with a glass of kiwi juice on the side",
+  "Liviu": "1 unseasoned boiled pig's brain",
+  "Paolo": "Balut with a maggot cheese smoothie",
+  "Sharmaine": "Balut served in a pork liver wrap (unseasoned)",
+  "Shell": "Balut",
+};
+
 // What last place has to eat. Names without one get filled in on the day.
 const DEFAULT_PENALTIES = {
   "Ben": "Strawberry ice cream from Salt & Straw",
   "Taylor": "2 XL raw red onions",
   "Sam": "3 roasted lizards (unflavored, skin still attached) + the cheesy part of yogurt",
-  "Jonah": "1 lb of blue cheese (Taylor selects the variety)",
   "Mildred": "1 frog: boiled, unflavored, no sauce, not skinned",
-  "Andrea": "1 frog: boiled, unflavored, no sauce, not skinned",
   "Rosie": "1 tarantula: cooked, unflavored, unfried, still hairy",
   "Evan": "1 lb of fish eyeballs, uncooked and unseasoned",
   "Paul": "1 balut",
+  ...REV2_PENALTIES,
 };
 
 // These people compete and can come last, but can't take first, second or
@@ -137,6 +153,7 @@ const NO_PODIUM = ["Sam"];
 const revealedKey = (sid) => `tk_revealed_${sid}`;
 const PEOPLE_KEY = "tk_people_2026_12";
 const PENALTIES_KEY = "tk_penalties_2026_12";
+const PENALTIES_REV_KEY = "tk_penalties_rev";
 
 function loadSaved(key, fallback, isValid) {
   try {
@@ -144,6 +161,18 @@ function loadSaved(key, fallback, isValid) {
     if (isValid(saved)) return saved;
   } catch { /* unreadable: use the built-in list */ }
   return fallback;
+}
+
+// The host's saved penalties win, except that a list saved before the latest
+// batch came in gets that batch laid over it (once).
+function loadPenalties() {
+  const saved = loadSaved(PENALTIES_KEY, null, (v) => v && typeof v === "object" && !Array.isArray(v));
+  if (!saved) return DEFAULT_PENALTIES;
+  let rev = 1;
+  try {
+    rev = Number(localStorage.getItem(PENALTIES_REV_KEY)) || 1;
+  } catch { /* treat as an old list */ }
+  return rev < PENALTIES_REV ? { ...saved, ...REV2_PENALTIES } : saved;
 }
 
 // Tenkara palette — restrained blueprint system: blue tints + clay, black text
@@ -1474,9 +1503,7 @@ export default function VibeShowdown() {
   );
   const [addName, setAddName] = useState("");
   const [addError, setAddError] = useState("");
-  const [penalties, setPenalties] = useState(() =>
-    loadSaved(PENALTIES_KEY, DEFAULT_PENALTIES, (v) => v && typeof v === "object" && !Array.isArray(v))
-  );
+  const [penalties, setPenalties] = useState(loadPenalties);
   const [editingPenalty, setEditingPenalty] = useState(null);
   const [penaltyDraft, setPenaltyDraft] = useState("");
   const [sessionId, setSessionId] = useState(null);
@@ -1592,6 +1619,7 @@ export default function VibeShowdown() {
   useEffect(() => {
     try {
       localStorage.setItem(PENALTIES_KEY, JSON.stringify(penalties));
+      localStorage.setItem(PENALTIES_REV_KEY, String(PENALTIES_REV));
     } catch { /* not saved; still applies to this tab */ }
   }, [penalties]);
 
