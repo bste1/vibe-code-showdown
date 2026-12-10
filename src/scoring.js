@@ -69,3 +69,25 @@ export function computeResults(voteRows, presenters, categories) {
   scored.sort((a, b) => b.rawTotal - a.rawTotal || b.ceoTotal - a.ceoTotal);
   return scored;
 }
+
+/**
+ * Final placings. Anyone in `noPodium` still competes and can come last, but
+ * can't take first, second or third: they are skipped, the next people move
+ * up, and the skipped person places fourth at best.
+ *
+ * Each entry gets `prizeRank` (1-3 for the cash places, otherwise null) and
+ * `skipped` (true when their score would have put them in the top three).
+ */
+export function placeResults(ranked, noPodium = []) {
+  const blocked = new Set(noPodium);
+  const podium = [];
+  const rest = [];
+  for (const r of ranked) {
+    if (podium.length < 3 && !blocked.has(r.name)) {
+      podium.push({ ...r, prizeRank: podium.length + 1, skipped: false });
+    } else {
+      rest.push({ ...r, prizeRank: null, skipped: podium.length < 3 });
+    }
+  }
+  return [...podium, ...rest];
+}

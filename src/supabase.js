@@ -9,7 +9,22 @@ if (!supabaseUrl || !supabaseAnonKey) {
   );
 }
 
+// A request that hangs is worse than one that fails: nothing retries it and
+// the screen just sits there. Give up after this long so the retry can run.
+const REQUEST_TIMEOUT_MS = 10000;
+
+function fetchWithTimeout(input, init = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+  if (init.signal) {
+    if (init.signal.aborted) ctrl.abort();
+    else init.signal.addEventListener("abort", () => ctrl.abort(), { once: true });
+  }
+  return fetch(input, { ...init, signal: ctrl.signal }).finally(() => clearTimeout(timer));
+}
+
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+  global: { fetch: fetchWithTimeout },
   realtime: { params: { eventsPerSecond: 10 } },
 });
 
@@ -25,9 +40,13 @@ export async function fetchAllRows(table, applyFilters) {
   const all = [];
   // eslint-disable-next-line no-constant-condition
   while (true) {
-    let query = supabase.from(table).select("*");
-    query = applyFilters(query).range(from, from + PAGE_SIZE - 1);
-    const { data, error } = await query;
+    const pageStart = from;
+    // Ordered, so consecutive pages can't overlap or skip a row. Each page is
+    // retried, so one slow request doesn't fail the whole tally.
+    const { data, error } = await withRetry(
+      () => applyFilters(supabase.from(table).select("*")).order("id").range(pageStart, pageStart + PAGE_SIZE - 1),
+      3
+    );
     if (error) throw error;
     if (!data || data.length === 0) break;
     all.push(...data);

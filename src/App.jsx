@@ -1,6 +1,6 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { supabase, fetchAllRows, withRetry } from "./supabase";
-import { computeResults } from "./scoring";
+import { computeResults, placeResults } from "./scoring";
 import {
   ADD_TIME_MS,
   DEFAULT_TIMER_CFG,
@@ -97,42 +97,54 @@ const CATEGORIES = [
 const CEO_NAME = "Ben";
 
 const INITIAL_PEOPLE = [
+  "Alexandru",
   "Andrea",
-  "Andrew",
-  "David",
-  "JR",
-  "Jonah",
-  "Mildred",
-  "Sam",
-  "Sandra",
-  "Taylor",
-  "Arron",
-  "Don",
-  "Drixter",
+  "Claude",
   "Evan",
-  "Jennifer",
-  "Mischa",
+  "Jenny",
+  "Jonah",
+  "Kelvin",
+  "Liviu",
+  "Mildred",
+  "Paolo",
   "Paul",
-  "Ren",
   "Rod",
   "Rosie",
+  "Sam",
+  "Sharmaine",
+  "Shell",
+  "Taylor",
+  "Violex",
 ];
 
+// What last place has to eat. Names without one get filled in on the day.
 const DEFAULT_PENALTIES = {
-  "Sam": "3 Roasted Lizards (unflavored with skin still attached) + Cheesy part of yogurt",
-  "Jonah": "1 lb of Blue Cheese",
-  "Rosie": "1 Tarantula — cooked (unflavored, unfried, still hairy)",
-  "David": "1 Tarantula — cooked (unflavored, unfried, still hairy)",
-  "Evan": "1 lb of Fish Eyes with level 5 spice (served room temp)",
-  "Andrew": "1 Tarantula (unflavored, unfried, still hairy), 1 lb of Blue Cheese, 3 Roasted Lizards, and 1 lb of Fish Eyes with level 5 spice",
-  "Taylor": "2 XL raw purple onions",
-  "Sandra": "1 Tarantula — cooked (unflavored, unfried, still hairy)",
-  "Mischa": "1 Frog (boiled, unflavored, no sauce, not skinned)",
-  "Andrea": "1 Frog (boiled, unflavored, no sauce, not skinned)",
-  "Drixter": "Balut",
-  "Paul": "Balut",
-  "Mildred": "1 Frog (boiled, unflavored, no sauce, not skinned)",
+  "Ben": "Strawberry ice cream from Salt & Straw",
+  "Taylor": "2 XL raw red onions",
+  "Sam": "3 roasted lizards (unflavored, skin still attached) + the cheesy part of yogurt",
+  "Jonah": "1 lb of blue cheese (Taylor selects the variety)",
+  "Mildred": "1 frog: boiled, unflavored, no sauce, not skinned",
+  "Andrea": "1 frog: boiled, unflavored, no sauce, not skinned",
+  "Rosie": "1 tarantula: cooked, unflavored, unfried, still hairy",
+  "Evan": "1 lb of fish eyeballs, uncooked and unseasoned",
+  "Paul": "1 balut",
 };
+
+// These people compete and can come last, but can't take first, second or
+// third. If their score puts them there, the next person moves up.
+const NO_PODIUM = ["Sam"];
+
+const revealedKey = (sid) => `tk_revealed_${sid}`;
+const PEOPLE_KEY = "tk_people_2026_12";
+const PENALTIES_KEY = "tk_penalties_2026_12";
+
+function loadSaved(key, fallback, isValid) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) || "null");
+    if (isValid(saved)) return saved;
+  } catch { /* unreadable: use the built-in list */ }
+  return fallback;
+}
 
 // Tenkara palette — restrained blueprint system: blue tints + clay, black text
 const AVATAR_COLORS = [
@@ -159,11 +171,11 @@ const AVATAR_COLORS = [
 ];
 
 const SAD_QUOTES = [
-  '"Every legend has a humble beginning… or something."',
-  '"It\'s not losing, it\'s \'aggressive learning.\'"',
-  '"On the bright side, someone had to go last."',
-  '"First is just last backwards... wait, no."',
-  '"The real treasure was the bugs we shipped along the way."',
+  '"Somebody had to. Thank you for your service."',
+  '"Technically, you are first from the bottom."',
+  '"We believed in you. Briefly."',
+  '"The shirt will go nicely with the aftertaste."',
+  '"Chew slowly. Everyone is watching."',
 ];
 
 // Cash for the top three. Everyone else takes home the shirt.
@@ -173,7 +185,6 @@ const PRIZES = {
   3: { place: "Third Place", amount: "$1,000", color: "#8FA0FF" },
 };
 const SHIRT_PRIZE = "Participation Trophy T-Shirt";
-const prizeForRank = (rank) => (PRIZES[rank] ? PRIZES[rank].amount : SHIRT_PRIZE);
 
 const TIMER_CFG_KEY = "tk_timer_cfg";
 // Database-change channels get a fresh topic every time. Reusing a topic right
@@ -451,131 +462,175 @@ function SadRain({ active }) {
   );
 }
 
-/* ─── TICKER (industrial signage marquee) ─────────────────────── */
-function Ticker() {
-  const seg =
-    "TENKARA PROGRAMATHON 😈   //   DATA PROGRAMS FOR LABS, ENTERPRISES, FUNDS AND GOVERNMENTS   //   FIELD TESTED   //   ALL SYSTEMS ACTIVE   //   ";
+/* ─── BACKGROUND ─────────────────────────────────────────────── */
+// Fixed positions so the embers don't jump around on every render.
+const EMBERS = [
+  { left: 6, delay: 0, dur: 9, size: 4 },
+  { left: 14, delay: 3.5, dur: 11, size: 3 },
+  { left: 23, delay: 1.2, dur: 8, size: 5 },
+  { left: 31, delay: 6, dur: 12, size: 3 },
+  { left: 42, delay: 2.4, dur: 10, size: 4 },
+  { left: 51, delay: 7.5, dur: 9, size: 3 },
+  { left: 60, delay: 0.8, dur: 11, size: 5 },
+  { left: 69, delay: 4.6, dur: 8, size: 3 },
+  { left: 77, delay: 2, dur: 12, size: 4 },
+  { left: 86, delay: 5.4, dur: 10, size: 3 },
+  { left: 94, delay: 1.6, dur: 9, size: 4 },
+];
+
+function StarBg() {
   return (
     <div
       style={{
         position: "fixed",
-        top: 0,
-        left: 0,
-        right: 0,
-        zIndex: 50,
-        background: "#0011FF",
-        borderBottom: "1px solid rgba(255,250,208,0.25)",
+        inset: 0,
         overflow: "hidden",
-        height: 28,
-        display: "flex",
-        alignItems: "center",
+        zIndex: 0,
         pointerEvents: "none",
       }}
     >
+      <div className="tk-grid" />
+      <div className="tk-halftone" />
+      {/* Something is burning downstairs */}
       <div
         style={{
-          whiteSpace: "nowrap",
+          position: "absolute",
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: "42vh",
+          background: "radial-gradient(ellipse 85% 100% at 50% 100%, rgba(255,2,2,0.2), rgba(255,72,0,0.06) 45%, transparent 72%)",
+        }}
+      />
+      {EMBERS.map((e, i) => (
+        <div
+          key={i}
+          className="tk-ember"
+          style={{
+            left: `${e.left}%`,
+            width: e.size,
+            height: e.size,
+            animationDuration: `${e.dur}s`,
+            animationDelay: `${e.delay}s`,
+            background: i % 3 === 0 ? "#FF4800" : "#FF0202",
+          }}
+        />
+      ))}
+      {/* Oversized chevron motif, right edge */}
+      <div
+        style={{
+          position: "absolute",
+          top: "50%",
+          right: -40,
+          transform: "translateY(-50%)",
           fontFamily: "var(--font-mono)",
-          fontSize: 11,
           fontWeight: 700,
-          letterSpacing: 2,
-          color: "#FFFAD0",
-          animation: "marquee 32s linear infinite",
+          fontSize: 220,
+          lineHeight: 0.8,
+          color: "rgba(0,17,255,0.06)",
+          letterSpacing: -20,
+          userSelect: "none",
         }}
       >
-        {seg.repeat(6)}
+        &gt;&gt;
       </div>
+      {/* Vertical watermark, left edge */}
+      <div
+        className="tk-hide-narrow"
+        style={{
+          position: "absolute",
+          top: "50%",
+          left: -10,
+          transform: "translateY(-50%) rotate(180deg)",
+          writingMode: "vertical-rl",
+          fontFamily: "var(--font-mono)",
+          fontSize: 12,
+          letterSpacing: 8,
+          color: "rgba(255,250,208,0.12)",
+          textTransform: "uppercase",
+          userSelect: "none",
+        }}
+      >
+        Dept. of Mischief — No Refunds — No Appeals
+      </div>
+      <div
+        className="tk-hide-narrow"
+        style={{
+          position: "absolute",
+          bottom: 14,
+          left: 16,
+          fontFamily: "var(--font-mono)",
+          fontSize: 10,
+          letterSpacing: 1.5,
+          color: "rgba(255,250,208,0.28)",
+        }}
+      >
+        EVERY VALUE HAS INTENT — MOSTLY BAD INTENT
+      </div>
+      {/* Crop marks */}
+      <div style={{ position: "absolute", top: 12, left: 12, width: 14, height: 14, borderLeft: "1px solid rgba(255,250,208,0.25)", borderTop: "1px solid rgba(255,250,208,0.25)" }} />
+      <div style={{ position: "absolute", bottom: 12, right: 12, width: 14, height: 14, borderRight: "1px solid rgba(255,250,208,0.25)", borderBottom: "1px solid rgba(255,250,208,0.25)" }} />
     </div>
   );
 }
 
-/* ─── STAR BG ───────────────────────────────────────────────────── */
-function StarBg() {
+/* ─── SHOW TITLE ─────────────────────────────────────────────── */
+function Horns() {
   return (
-    <>
-      <Ticker />
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 120 44"
+      style={{ position: "absolute", left: "50%", top: "-0.13em", width: "0.92em", transform: "translateX(-50%)", overflow: "visible" }}
+    >
+      <path d="M22 42 C6 34 2 16 10 2 C14 18 24 26 40 30 Z" fill="#FF0202" />
+      <path d="M98 42 C114 34 118 16 110 2 C106 18 96 26 80 30 Z" fill="#FF0202" />
+    </svg>
+  );
+}
+
+function ShowTitle({ big = false }) {
+  return (
+    <div style={{ textAlign: "center" }}>
       <div
         style={{
-          position: "fixed",
-          inset: 0,
-          overflow: "hidden",
-          zIndex: 0,
-          pointerEvents: "none",
+          fontFamily: "var(--font-display)",
+          fontWeight: 500,
+          color: "#FFFAD0",
+          lineHeight: 0.95,
+          letterSpacing: "-1px",
+          fontSize: big ? "clamp(44px, 9vw, 108px)" : "clamp(34px, 7vw, 68px)",
+          paddingTop: "0.3em",
         }}
       >
-        <div className="tk-grid" />
-        <div className="tk-halftone" />
-        {/* Oversized chevron motif, right edge */}
-        <div
-          style={{
-            position: "absolute",
-            top: "50%",
-            right: -40,
-            transform: "translateY(-50%)",
-            fontFamily: "var(--font-mono)",
-            fontWeight: 700,
-            fontSize: 220,
-            lineHeight: 0.8,
-            color: "rgba(0,17,255,0.06)",
-            letterSpacing: -20,
-            userSelect: "none",
-          }}
-        >
-          &gt;&gt;
+        <div>
+          <span style={{ position: "relative", display: "inline-block" }}>
+            <Horns />T
+          </span>
+          enkara's <em style={{ color: "#FF0202" }}>2nd</em> Annual
         </div>
-        {/* Vertical wordmark watermark, left edge */}
-        <div
-          style={{
-            position: "absolute",
-            top: "50%",
-            left: -10,
-            transform: "translateY(-50%) rotate(180deg)",
-            writingMode: "vertical-rl",
-            fontFamily: "var(--font-mono)",
-            fontSize: 12,
-            letterSpacing: 8,
-            color: "rgba(255,250,208,0.12)",
-            textTransform: "uppercase",
-            userSelect: "none",
-          }}
-        >
-          Automation Dept. — Field Tested — 2149821-083
-        </div>
-        {/* Corner registration / serial annotations */}
-        <div
-          style={{
-            position: "absolute",
-            top: 38,
-            right: 16,
-            fontFamily: "var(--font-mono)",
-            fontSize: 10,
-            letterSpacing: 1.5,
-            color: "rgba(0,17,255,0.65)",
-            textAlign: "right",
-            lineHeight: 1.6,
-          }}
-        >
-          STATUS: LIVE<br />
-          V 2.40 · FIELD&nbsp;TESTED
-        </div>
-        <div
-          style={{
-            position: "absolute",
-            bottom: 14,
-            left: 16,
-            fontFamily: "var(--font-mono)",
-            fontSize: 10,
-            letterSpacing: 1.5,
-            color: "rgba(255,250,208,0.28)",
-          }}
-        >
-          EVERY VALUE HAS INTENT — NOTHING IS DECORATIVE
-        </div>
-        {/* Crop marks */}
-        <div style={{ position: "absolute", top: 34, left: 12, width: 14, height: 14, borderLeft: "1px solid rgba(255,250,208,0.25)", borderTop: "1px solid rgba(255,250,208,0.25)" }} />
-        <div style={{ position: "absolute", bottom: 12, right: 12, width: 14, height: 14, borderRight: "1px solid rgba(255,250,208,0.25)", borderBottom: "1px solid rgba(255,250,208,0.25)" }} />
+        <div>Talent Show</div>
       </div>
-    </>
+      <div
+        style={{
+          display: "inline-flex",
+          alignItems: "stretch",
+          marginTop: big ? 22 : 14,
+          transform: "rotate(-2.5deg)",
+          fontFamily: "var(--font-mono)",
+          fontWeight: 700,
+          fontSize: big ? "clamp(15px, 2.4vw, 24px)" : "clamp(12px, 2vw, 16px)",
+          textTransform: "uppercase",
+          boxShadow: "0 8px 32px rgba(0,17,255,0.4)",
+        }}
+      >
+        <div style={{ background: "#0011FF", color: "#FFFAD0", padding: "0.35em 0.7em 0.35em 1em", letterSpacing: "0.35em" }}>
+          Programathon
+        </div>
+        <div style={{ background: "#FFFAD0", color: "#050505", padding: "0.35em 0.6em" }}>
+          <span className="tk-wobble" style={{ display: "inline-block" }}>😈</span>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -633,9 +688,14 @@ function TechTag({ children, color = "#0011FF" }) {
 }
 
 /* ─── LOCK SCREEN (confidential voting) ──────────────────────── */
-function LockScreen({ voterName, onUnlock }) {
+function LockScreen({ voterName, onUnlock, onCancel }) {
   const [code, setCode] = useState("");
-  const expected = voterName.split(" ")[0].toLowerCase();
+  const [wrong, setWrong] = useState(false);
+  const firstName = voterName.split(" ")[0];
+  const tryUnlock = () => {
+    if (code.trim().toLowerCase() === firstName.toLowerCase()) onUnlock();
+    else setWrong(true);
+  };
 
   return (
     <div
@@ -643,108 +703,123 @@ function LockScreen({ voterName, onUnlock }) {
         position: "fixed",
         inset: 0,
         zIndex: 100,
-        background: "rgba(0,0,0,0.92)",
+        background: "rgba(0,0,0,0.94)",
         backdropFilter: "blur(20px)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
         flexDirection: "column",
-        gap: 24,
+        gap: 20,
+        padding: 24,
       }}
     >
       <TenkaraLogo size={28} />
-      <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, letterSpacing: 3, color: "#0011FF" }}>CONFIDENTIAL — IDENTITY CHECK</span>
-      <h2
-        style={{
-          color: "#FFFAD0",
-          fontWeight: 500,
-          fontSize: 28,
-          fontFamily: "var(--font-display)",
-        }}
-      >
-        Confidential Ballot
+      <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, letterSpacing: 3, color: "#FF0202" }}>IDENTITY CHECK — NO IMPOSTORS</span>
+      <h2 style={{ color: "#FFFAD0", fontWeight: 500, fontSize: 30, fontFamily: "var(--font-display)", textAlign: "center" }}>
+        Are you really {firstName}?
       </h2>
-      <p
-        style={{
-          color: "rgba(255,255,255,0.5)",
-          fontSize: 15,
-          textAlign: "center",
-          maxWidth: 360,
-          lineHeight: 1.5,
-          fontFamily: "'Trebuchet MS', sans-serif",
-        }}
-      >
-        Your votes are private. Nobody can see your scores.
+      <p style={{ color: "rgba(255,250,208,0.6)", fontSize: 15, textAlign: "center", maxWidth: 360, lineHeight: 1.5 }}>
+        Your votes are private, so be honest. Brutally, if needed.
         <br />
-        Type your <strong style={{ color: "#4ECDC4" }}>first name</strong> to
-        confirm it's you.
+        Type your <strong style={{ color: "#FFFAD0" }}>first name</strong> to confirm it's you.
       </p>
       <input
         autoFocus
         value={code}
-        onChange={(e) => setCode(e.target.value)}
+        autoCapitalize="off"
+        autoCorrect="off"
+        autoComplete="off"
+        enterKeyHint="go"
+        onChange={(e) => {
+          setCode(e.target.value);
+          setWrong(false);
+        }}
         onKeyDown={(e) => {
-          if (
-            e.key === "Enter" &&
-            code.trim().toLowerCase() === expected
-          )
-            onUnlock();
+          if (e.key === "Enter") tryUnlock();
         }}
         placeholder="Your first name…"
         style={{
           background: "rgba(255,255,255,0.08)",
-          border: "2px solid rgba(255,255,255,0.2)",
-          borderRadius: 14,
+          border: `2px solid ${wrong ? "#FF0202" : "rgba(255,250,208,0.25)"}`,
+          borderRadius: 6,
           padding: "14px 20px",
           color: "#fff",
-          fontFamily: "'Trebuchet MS', sans-serif",
+          fontFamily: "var(--font-body)",
           fontSize: 18,
           textAlign: "center",
-          width: 260,
+          width: "min(280px, 100%)",
           outline: "none",
         }}
       />
+      {wrong && (
+        <div role="alert" style={{ color: "#FF0202", fontFamily: "var(--font-mono)", fontSize: 12, letterSpacing: 1, textAlign: "center" }}>
+          That doesn't match. Type exactly: {firstName}
+        </div>
+      )}
       <button
-        onClick={() => {
-          if (code.trim().toLowerCase() === expected) onUnlock();
-        }}
+        onClick={tryUnlock}
         style={{
-          background: "linear-gradient(135deg, #4ECDC4, #45B7D1)",
-          color: "#000",
-          border: "none",
-          borderRadius: 14,
-          padding: "12px 40px",
-          fontWeight: 800,
-          fontSize: 16,
+          background: "#0011FF",
+          color: "#FFFAD0",
+          border: "1px solid rgba(255,250,208,0.25)",
+          borderRadius: 4,
+          padding: "14px 40px",
+          fontWeight: 700,
+          fontSize: 15,
+          letterSpacing: 1,
+          textTransform: "uppercase",
           cursor: "pointer",
-          fontFamily: "'Trebuchet MS', sans-serif",
+          fontFamily: "var(--font-mono)",
         }}
       >
         Unlock &amp; Vote
+      </button>
+      <button
+        onClick={onCancel}
+        style={{ background: "none", border: "none", color: "rgba(255,250,208,0.5)", fontFamily: "var(--font-mono)", fontSize: 12, letterSpacing: 1, textTransform: "uppercase", cursor: "pointer", padding: 8 }}
+      >
+        Not {firstName}? Go back
       </button>
     </div>
   );
 }
 
-/* ─── SCRATCH CARD CANVAS ────────────────────────────────────── */
-function ScratchCard({ width, height, onComplete, children, color = "gold" }) {
+/* ─── SCRATCH CARD ───────────────────────────────────────────── */
+const FOILS = {
+  gold: { c1: "#b8860b", c2: "#ffd700", c3: "#daa520", ink: "rgba(50,34,0,0.8)" },
+  silver: { c1: "#708090", c2: "#d4d4d4", c3: "#a9a9a9", ink: "rgba(20,24,30,0.8)" },
+  bronze: { c1: "#8b4513", c2: "#cd7f32", c3: "#a0522d", ink: "rgba(40,16,0,0.8)" },
+  blue: { c1: "#000a99", c2: "#2D4BFF", c3: "#0011FF", ink: "rgba(255,250,208,0.85)" },
+  red: { c1: "#4a0000", c2: "#e00000", c3: "#8f0000", ink: "rgba(255,250,208,0.9)" },
+};
+
+const SCRATCH_DONE_AT = 0.45;
+
+/**
+ * A foil strip the host rubs off with a mouse or finger. Once enough of it
+ * is gone (about two good swipes) the rest clears and onComplete fires, once.
+ */
+function ScratchCard({ width, height, onComplete, label, color = "gold", disabled = false }) {
   const canvasRef = useRef(null);
-  const isDrawing = useRef(false);
+  const drawing = useRef(false);
+  const last = useRef(null);
   const doneRef = useRef(false);
+  const live = useRef({ onComplete, disabled });
 
-  const palette = {
-    gold: { c1: "#b8860b", c2: "#ffd700", c3: "#daa520", sparkle: "#fff8dc" },
-    silver: { c1: "#708090", c2: "#c0c0c0", c3: "#a9a9a9", sparkle: "#f0f0f0" },
-    bronze: { c1: "#8b4513", c2: "#cd7f32", c3: "#a0522d", sparkle: "#ffe4c4" },
-  };
-  const pal = palette[color] || palette.gold;
+  useEffect(() => {
+    live.current = { onComplete, disabled };
+  });
 
+  // Paint the foil once. It used to repaint whenever the page re-rendered,
+  // which wiped a half-scratched card under the host's cursor.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const pal = FOILS[color] || FOILS.gold;
     const ctx = canvas.getContext("2d");
     canvas.width = width;
     canvas.height = height;
+    doneRef.current = false;
 
     const grad = ctx.createLinearGradient(0, 0, width, height);
     grad.addColorStop(0, pal.c1);
@@ -755,87 +830,155 @@ function ScratchCard({ width, height, onComplete, children, color = "gold" }) {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
 
+    // Speckle, laid out from the index so it is the same on every paint.
     for (let i = 0; i < 80; i++) {
-      const x = Math.random() * width;
-      const y = Math.random() * height;
-      const r = Math.random() * 3 + 1;
+      const x = ((i * 0.7548776662) % 1) * width;
+      const y = ((i * 0.569840291) % 1) * height;
       ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(255,255,255,${Math.random() * 0.4 + 0.1})`;
+      ctx.arc(x, y, 1 + (i % 3), 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255,255,255,${0.12 + (i % 5) * 0.06})`;
       ctx.fill();
     }
 
-    ctx.fillStyle = "rgba(255,255,255,0.25)";
-    ctx.font = `bold ${Math.min(20, width / 22)}px "Space Mono", monospace`;
+    ctx.fillStyle = pal.ink;
     ctx.textAlign = "center";
-    ctx.fillText("SCRATCH TO REVEAL", width / 2, height / 2 + 8);
-    ctx.font = `${Math.min(12, width / 36)}px "Space Mono", monospace`;
-    ctx.fillText(">>>>>>>", width / 2, height / 2 + 30);
+    ctx.font = 'bold 24px "Space Mono", monospace';
+    ctx.fillText(label, width / 2, height / 2 + 2);
+    ctx.font = 'bold 12px "Space Mono", monospace';
+    ctx.fillText("SCRATCH TO REVEAL  >>>>>>>", width / 2, height / 2 + 26);
 
-    ctx.strokeStyle = "rgba(255,255,255,0.15)";
+    ctx.strokeStyle = "rgba(255,255,255,0.2)";
     ctx.lineWidth = 1;
     ctx.setLineDash([8, 8]);
-    ctx.strokeRect(12, 12, width - 24, height - 24);
+    ctx.strokeRect(10, 10, width - 20, height - 20);
     ctx.setLineDash([]);
-  }, [width, height, pal]);
+  }, [width, height, color, label]);
 
-  const scratch = useCallback(
-    (x, y) => {
-      const canvas = canvasRef.current;
-      if (!canvas || doneRef.current) return;
-      const ctx = canvas.getContext("2d");
-      ctx.globalCompositeOperation = "destination-out";
-      const r = 32;
-      const radGrad = ctx.createRadialGradient(x, y, 0, x, y, r);
-      radGrad.addColorStop(0, "rgba(0,0,0,1)");
-      radGrad.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = radGrad;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalCompositeOperation = "source-over";
+  const rub = (x, y) => {
+    const ctx = canvasRef.current.getContext("2d");
+    const r = 26;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, "rgba(0,0,0,1)");
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  };
 
-      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      let cleared = 0;
-      for (let i = 3; i < imageData.data.length; i += 4) {
-        if (imageData.data[i] === 0) cleared++;
-      }
-      const pct = cleared / (imageData.data.length / 4);
-      if (pct > 0.35 && !doneRef.current) {
-        doneRef.current = true;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        onComplete();
-      }
-    },
-    [onComplete]
-  );
+  const scratch = (e) => {
+    const canvas = canvasRef.current;
+    if (!canvas || doneRef.current || live.current.disabled) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * width;
+    const y = ((e.clientY - rect.top) / rect.height) * height;
+    const ctx = canvas.getContext("2d");
+    ctx.globalCompositeOperation = "destination-out";
+    // Fill in between samples so a fast swipe leaves a line, not dots.
+    const from = last.current || { x, y };
+    const steps = Math.max(1, Math.ceil(Math.hypot(x - from.x, y - from.y) / 14));
+    for (let i = 1; i <= steps; i++) {
+      rub(from.x + ((x - from.x) * i) / steps, from.y + ((y - from.y) * i) / steps);
+    }
+    ctx.globalCompositeOperation = "source-over";
+    last.current = { x, y };
 
-  const getPos = (e) => {
-    const rect = canvasRef.current.getBoundingClientRect();
-    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-    return {
-      x: ((clientX - rect.left) / rect.width) * width,
-      y: ((clientY - rect.top) / rect.height) * height,
-    };
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let cleared = 0;
+    // The brush has a soft edge, so "mostly see-through" counts as scratched.
+    for (let i = 3; i < data.length; i += 16) {
+      if (data[i] < 128) cleared++;
+    }
+    if (cleared / (data.length / 16) > SCRATCH_DONE_AT) {
+      doneRef.current = true;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      live.current.onComplete();
+    }
+  };
+
+  const stop = () => {
+    drawing.current = false;
+    last.current = null;
   };
 
   return (
-    <div style={{ position: "relative", width: "100%", height, borderRadius: 16, overflow: "hidden" }}>
-      <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-        {children}
+    <div style={{ position: "relative", width: "100%", height, overflow: "hidden", background: "rgba(0,0,0,0.5)" }}>
+      <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "var(--font-mono)", fontSize: 12, letterSpacing: 4, color: "rgba(255,250,208,0.35)", textTransform: "uppercase" }}>
+        Keep scratching…
       </div>
       <canvas
         ref={canvasRef}
-        style={{ position: "absolute", inset: 0, width: "100%", height: "100%", cursor: "crosshair", borderRadius: 16, touchAction: "none" }}
-        onMouseDown={(e) => { isDrawing.current = true; scratch(getPos(e).x, getPos(e).y); }}
-        onMouseMove={(e) => { if (isDrawing.current) scratch(getPos(e).x, getPos(e).y); }}
-        onMouseUp={() => (isDrawing.current = false)}
-        onMouseLeave={() => (isDrawing.current = false)}
-        onTouchStart={(e) => { e.preventDefault(); isDrawing.current = true; scratch(getPos(e).x, getPos(e).y); }}
-        onTouchMove={(e) => { e.preventDefault(); if (isDrawing.current) scratch(getPos(e).x, getPos(e).y); }}
-        onTouchEnd={() => (isDrawing.current = false)}
+        role="img"
+        aria-label={`Sealed card: ${label}. Scratch to reveal.`}
+        style={{ position: "absolute", inset: 0, width: "100%", height: "100%", cursor: disabled ? "not-allowed" : "crosshair", touchAction: "none", opacity: disabled ? 0.45 : 1, transition: "opacity 0.3s" }}
+        onPointerDown={(e) => {
+          if (live.current.disabled) return;
+          drawing.current = true;
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch { /* capture is a nicety: scratching works without it */ }
+          scratch(e);
+        }}
+        onPointerMove={(e) => {
+          if (drawing.current) scratch(e);
+        }}
+        onPointerUp={stop}
+        onPointerCancel={stop}
       />
+    </div>
+  );
+}
+
+/** The 3, 2, 1 that plays inside a results card between the scratch and the name. */
+function CardCountdown({ stepMs, color, onComplete }) {
+  const [num, setNum] = useState(3);
+  const done = useRef(onComplete);
+
+  useEffect(() => {
+    done.current = onComplete;
+  });
+
+  useEffect(() => {
+    const timers = [
+      setTimeout(() => setNum(2), stepMs),
+      setTimeout(() => setNum(1), stepMs * 2),
+      setTimeout(() => done.current(), stepMs * 3),
+    ];
+    return () => timers.forEach(clearTimeout);
+  }, [stepMs]);
+
+  return (
+    <div role="status" aria-label={`Revealing in ${num}`} style={{ height: 150, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,0.35)" }}>
+      <div key={num} style={{ fontFamily: "var(--font-mono)", fontSize: 110, fontWeight: 700, lineHeight: 1, color, animation: "bounceIn 0.45s ease", textShadow: `0 0 40px ${color}` }}>
+        {num}
+      </div>
+    </div>
+  );
+}
+
+/** Host types in a penalty that wasn't on file when last place is revealed. */
+function PenaltyInput({ name, onSave }) {
+  const [text, setText] = useState("");
+  const save = () => {
+    if (text.trim()) onSave(text.trim());
+  };
+  return (
+    <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+      <input
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") save();
+        }}
+        placeholder={`No penalty on file for ${name}. Type one…`}
+        style={{ flex: "1 1 220px", background: "rgba(255,2,2,0.08)", border: "1px solid rgba(255,2,2,0.4)", borderRadius: 4, padding: "10px 12px", color: "#FFFAD0", fontFamily: "inherit", fontSize: 14, outline: "none" }}
+      />
+      <button
+        onClick={save}
+        style={{ background: "#FF0202", color: "#fff", border: "none", borderRadius: 4, padding: "10px 18px", fontFamily: "var(--font-mono)", fontWeight: 700, fontSize: 12, letterSpacing: 1, textTransform: "uppercase", cursor: "pointer" }}
+      >
+        Serve it
+      </button>
     </div>
   );
 }
@@ -1270,9 +1413,15 @@ function ShirtReveal() {
 ═══════════════════════════════════════════════════════════════ */
 export default function VibeShowdown() {
   const [phase, setPhase] = useState("loading");
-  const [people, setPeople] = useState(INITIAL_PEOPLE);
+  // The host's edits to the list and the penalties survive a refresh.
+  const [people, setPeople] = useState(() =>
+    loadSaved(PEOPLE_KEY, INITIAL_PEOPLE, (v) => Array.isArray(v) && v.length > 0 && v.every((n) => typeof n === "string"))
+  );
   const [addName, setAddName] = useState("");
-  const [penalties, setPenalties] = useState(DEFAULT_PENALTIES);
+  const [addError, setAddError] = useState("");
+  const [penalties, setPenalties] = useState(() =>
+    loadSaved(PENALTIES_KEY, DEFAULT_PENALTIES, (v) => v && typeof v === "object" && !Array.isArray(v))
+  );
   const [editingPenalty, setEditingPenalty] = useState(null);
   const [penaltyDraft, setPenaltyDraft] = useState("");
   const [sessionId, setSessionId] = useState(null);
@@ -1299,7 +1448,9 @@ export default function VibeShowdown() {
 
   const [results, setResults] = useState([]);
   const [revealed, setRevealed] = useState([]);
-  const [revealingIdx, setRevealingIdx] = useState(-1);
+  const [countingIdx, setCountingIdx] = useState(-1); // the results card showing its 3, 2, 1
+  const [tallying, setTallying] = useState(false);
+  const tallyingRef = useRef(false);
   const [allRevealed, setAllRevealed] = useState(false);
   // 1 button, 2 countdown, 3 shown — for 3rd place; 3-5 for 2nd; 5-7 for 1st;
   // then 7 teaser, 8 countdown, 9 shown for the everyone-else surprise.
@@ -1307,7 +1458,6 @@ export default function VibeShowdown() {
   const [confetti, setConfetti] = useState(false);
   const [unicorns, setUnicorns] = useState(false);
   const [sadRain, setSadRain] = useState(false);
-  const [autoRevealing, setAutoRevealing] = useState(false);
 
   // Pitch / Q&A timer and raised hands. The host owns this and broadcasts it.
   const [live, setLive] = useState(() => freshLive(0));
@@ -1363,6 +1513,38 @@ export default function VibeShowdown() {
     candidateRef.current = currentCandidate;
     timerCfgRef.current = timerCfg;
   });
+
+  // Names are how votes are matched up, so two people can't share one.
+  function addPerson() {
+    const name = addName.trim();
+    if (!name) return;
+    const taken = [CEO_NAME, ...people].find((p) => p.toLowerCase() === name.toLowerCase());
+    if (taken) {
+      setAddError(
+        taken === CEO_NAME
+          ? `${CEO_NAME} is the host and is added automatically.`
+          : `${taken} is already on the list. Add a last initial to tell them apart.`
+      );
+      return;
+    }
+    setPeople((p) => [...p, name]);
+    setAddName("");
+    setAddError("");
+  }
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PENALTIES_KEY, JSON.stringify(penalties));
+    } catch { /* not saved; still applies to this tab */ }
+  }, [penalties]);
+
+  // Only the setup list is saved. Once a show starts, the session holds the names.
+  useEffect(() => {
+    if (phase !== "setup") return;
+    try {
+      localStorage.setItem(PEOPLE_KEY, JSON.stringify(people));
+    } catch { /* not saved */ }
+  }, [people, phase]);
 
   /* ── On mount: check URL for ?s=sessionId, restore voter from localStorage ── */
   useEffect(() => {
@@ -1461,13 +1643,17 @@ export default function VibeShowdown() {
     if (voterName && order.length > 0) {
       const currentCand = order[round];
       if (currentCand) {
-        const { data: myVotes } = await supabase
-          .from("votes")
-          .select("id")
-          .eq("session_id", sid)
-          .eq("voter_name", voterName)
-          .eq("participant_name", currentCand)
-          .limit(1);
+        const { data: myVotes } = await withRetry(
+          () =>
+            supabase
+              .from("votes")
+              .select("id")
+              .eq("session_id", sid)
+              .eq("voter_name", voterName)
+              .eq("participant_name", currentCand)
+              .limit(1),
+          2
+        );
         if (myVotes && myVotes.length > 0) setMyVoteSubmitted(true);
       }
       setPhase("voting");
@@ -2074,6 +2260,9 @@ export default function VibeShowdown() {
 
   /** Tally every vote and open the results screen. Returns false if the votes couldn't be loaded. */
   async function calculateAndReveal(sid = sessionId, order = presentationOrder) {
+    if (tallyingRef.current) return false;
+    tallyingRef.current = true;
+    setTallying(true);
     let allVoteRows;
     try {
       // Page past the 1000-row cap so large sessions tally every vote.
@@ -2082,61 +2271,64 @@ export default function VibeShowdown() {
       console.error("Failed to load votes for results", e);
       alert("Couldn't load all votes — check your connection and try again.");
       return false;
+    } finally {
+      tallyingRef.current = false;
+      setTallying(false);
     }
     if (!allVoteRows) return false;
 
     // Rank the people who presented. Someone on the list who never joined has
     // no scores, and must not end up "last" and stuck with the penalty.
-    const scored = computeResults(allVoteRows, order, CATEGORIES);
+    const scored = placeResults(computeResults(allVoteRows, order, CATEGORIES), NO_PODIUM);
+    // A refresh mid-reveal reopens the cards that were already scratched off.
+    const already = loadSaved(revealedKey(sid), [], Array.isArray);
+    const shown = scored.map((r) => already.includes(r.name));
     setResults(scored);
-    setRevealed(Array(scored.length).fill(false));
-    setRevealingIdx(-1);
-    setAllRevealed(false);
+    setRevealed(shown);
+    setCountingIdx(-1);
+    setAllRevealed(shown.length > 0 && shown.every(Boolean));
     setPhase("results");
-    await supabase.from("sessions").update({ phase: "results" }).eq("id", sid);
+    withRetry(() => supabase.from("sessions").update({ phase: "results" }).eq("id", sid));
     return true;
   }
 
+  /* ── Results reveal: one card at a time. Scratch, then 3, 2, 1, then the name. ── */
+  function startReveal(idx) {
+    if (countingIdx !== -1 || revealed[idx]) return;
+    setCountingIdx(idx);
+  }
+
+  // For when scratching is being difficult: counts down the lowest place still hidden.
+  function revealNext() {
+    const idx = revealed.lastIndexOf(false);
+    if (idx !== -1) startReveal(idx);
+  }
+
   function revealSlot(idx) {
-    setRevealed((prev) => {
-      const next = [...prev];
-      next[idx] = true;
-      return next;
-    });
+    setCountingIdx(-1);
+    const next = revealed.map((r, i) => r || i === idx);
+    setRevealed(next);
+    try {
+      localStorage.setItem(revealedKey(sessionId), JSON.stringify(results.filter((_, i) => next[i]).map((r) => r.name)));
+    } catch { /* not saved: a refresh would reseal the cards */ }
+    const prizeRank = results[idx]?.prizeRank;
     if (idx === results.length - 1 && results.length > 1) {
       setSadRain(true);
       setTimeout(() => setSadRain(false), 4000);
     }
-    if (idx === 0) celebrate(7000, true);
-    else if (PRIZES[idx + 1]) celebrate(3500);
-    const allNowRevealed = revealed.every((r, i) => (i === idx ? true : r));
-    if (allNowRevealed) {
+    if (prizeRank === 1) celebrate(7000, true);
+    else if (prizeRank) celebrate(3500);
+    if (next.every(Boolean)) {
       setAllRevealed(true);
       celebrate(7000, true);
     }
   }
 
-  function triggerAutoReveal() {
-    setAutoRevealing(true);
-    const total = results.length;
-    const revealOne = (idx) => {
-      setTimeout(
-        () => {
-          revealSlot(idx);
-          setRevealingIdx(idx);
-          if (idx > 0) {
-            revealOne(idx - 1);
-          } else {
-            setAllRevealed(true);
-            setAutoRevealing(false);
-            celebrate(7000, true);
-          }
-        },
-        idx === total - 1 ? 500 : 2000
-      );
-    };
-    revealOne(total - 1);
-  }
+  useEffect(() => {
+    if (countingIdx === -1) return;
+    const el = document.getElementById(`result-card-${countingIdx}`);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [countingIdx]);
 
   /* ── Current round voting state ── */
   const roundComplete = CATEGORIES.every((c) => roundScores[c.id] != null);
@@ -2151,6 +2343,7 @@ export default function VibeShowdown() {
     if (sessionId) {
       localStorage.removeItem(`vibe_voter_${sessionId}`);
       localStorage.removeItem(liveKey(sessionId));
+      localStorage.removeItem(revealedKey(sessionId));
     }
     sessionIdRef.current = null;
     roundRef.current = 0;
@@ -2177,19 +2370,20 @@ export default function VibeShowdown() {
     setAllRevealed(false);
     setVoterOrder([]);
     setPresentationOrder([]);
-    setAutoRevealing(false);
-    setRevealingIdx(-1);
+    setCountingIdx(-1);
+    // The session's list includes the host; the setup list doesn't.
+    setPeople((prev) => prev.filter((n) => n !== CEO_NAME));
   }
 
   const ceoResetBtn = isCeo && phase !== "setup" ? (
     <button
       onClick={resetShow}
       style={{
-        position: "fixed", top: 12, right: 12, zIndex: 10000,
+        position: "fixed", top: 10, right: 10, zIndex: 10000,
         background: "rgba(255,50,50,0.15)", border: "1px solid rgba(255,50,50,0.3)",
         borderRadius: 10, padding: "6px 14px", cursor: "pointer",
         color: "rgba(255,100,100,0.7)", fontSize: 11, fontWeight: 700,
-        fontFamily: "'Trebuchet MS', sans-serif", letterSpacing: 0.5,
+        fontFamily: "var(--font-mono)", letterSpacing: 0.5,
         backdropFilter: "blur(8px)", transition: "all 0.2s",
       }}
       onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(255,50,50,0.3)"; e.currentTarget.style.color = "#fff"; }}
@@ -2215,7 +2409,7 @@ export default function VibeShowdown() {
       zIndex: 1,
       maxWidth: 1100,
       margin: "0 auto",
-      padding: "52px 24px 40px",
+      padding: "40px 24px 40px",
     },
     title: {
       fontFamily: "var(--font-display)",
@@ -2271,6 +2465,7 @@ export default function VibeShowdown() {
         <StarBg />
         {ceoResetBtn}
         <div
+          className="tk-page"
           style={{
             ...S.page,
             display: "flex",
@@ -2283,10 +2478,10 @@ export default function VibeShowdown() {
         >
           <TenkaraLogo size={34} />
           <h1 style={{ ...S.title, fontSize: 32, margin: 0 }}>
-            Initializing…
+            Summoning…
           </h1>
-          <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, letterSpacing: 2, color: "rgba(0,17,255,0.7)" }}>
-            STATUS: CONNECTING TO FIELD
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, letterSpacing: 2, color: "#8FA0FF" }}>
+            STATUS: WAKING THE JUDGES
           </span>
         </div>
       </div>
@@ -2301,77 +2496,28 @@ export default function VibeShowdown() {
 
         <StarBg />
         {ceoResetBtn}
-        <div style={S.page}>
+        <div className="tk-page" style={S.page}>
           <div style={{ textAlign: "center", marginBottom: 40 }}>
             <div style={{ display: "flex", justifyContent: "center", marginBottom: 18 }}>
               <TenkaraLogo size={30} />
             </div>
-            <div style={{ marginBottom: 18 }}>
-              <TechTag>Talent Show Part 2 · Field Tested</TechTag>
-            </div>
-            <h1 style={{ ...S.title, fontSize: 92, margin: "0 0 4px", lineHeight: 0.88 }}>
-              Tenkara
-            </h1>
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                justifyContent: "center",
-                margin: "4px 0 18px",
-                fontFamily: "var(--font-mono)",
-                fontWeight: 700,
-                fontSize: 26,
-                letterSpacing: 10,
-                textTransform: "uppercase",
-              }}
-            >
-              <div
-                style={{
-                  background: "#0011FF",
-                  color: "#FFFAD0",
-                  padding: "8px 20px 8px 30px",
-                  boxShadow: "0 8px 32px rgba(0,17,255,0.4)",
-                }}
-              >
-                Programathon
-              </div>
-              <div
-                style={{
-                  background: "#FFFAD0",
-                  color: "#050505",
-                  padding: "8px 18px",
-                  letterSpacing: 0,
-                }}
-              >
-                😈
-              </div>
-            </div>
-            <div
-              style={{
-                fontFamily: "var(--font-mono)",
-                fontWeight: 700,
-                color: "rgba(0,17,255,0.6)",
-                letterSpacing: 4,
-                fontSize: 16,
-                margin: "0 0 10px",
-              }}
-            >
-              &gt;&gt;&gt;&gt;&gt;&gt;&gt;
-            </div>
+            <ShowTitle big />
             <p
               style={{
                 color: "rgba(255,250,208,0.6)",
                 fontSize: 13,
-                margin: 0,
+                margin: "26px 0 0",
                 fontFamily: "var(--font-mono)",
                 letterSpacing: 2,
+                lineHeight: 1.6,
               }}
             >
-              FIELD-TESTED JUDGING — FIVE CATEGORIES — 50 POINTS
+              FIVE CATEGORIES — 50 POINTS — ONE PERSON EATS SOMETHING AWFUL
             </p>
           </div>
 
           <div
+            className="tk-setup-grid"
             style={{
               display: "grid",
               gridTemplateColumns: "1fr 1fr",
@@ -2391,19 +2537,20 @@ export default function VibeShowdown() {
                   marginBottom: 16,
                 }}
               >
-                Everyone on this list votes AND has their program judged. Voting
-                order is randomized. Ben Stern (CEO) votes last.
+                Everyone on this list pitches a program and votes on everyone
+                else's. The wheel picks the order. Ben hosts and votes, but
+                doesn't pitch.
               </p>
 
-              <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
+              <div style={{ display: "flex", gap: 8, marginBottom: addError ? 6 : 16 }}>
                 <input
                   value={addName}
-                  onChange={(e) => setAddName(e.target.value)}
+                  onChange={(e) => {
+                    setAddName(e.target.value);
+                    setAddError("");
+                  }}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && addName.trim()) {
-                      setPeople((p) => [...p, addName.trim()]);
-                      setAddName("");
-                    }
+                    if (e.key === "Enter") addPerson();
                   }}
                   placeholder="Add a name…"
                   style={{
@@ -2419,17 +2566,16 @@ export default function VibeShowdown() {
                   }}
                 />
                 <button
-                  onClick={() => {
-                    if (addName.trim()) {
-                      setPeople((p) => [...p, addName.trim()]);
-                      setAddName("");
-                    }
-                  }}
+                  onClick={addPerson}
+                  aria-label="Add name"
                   style={{ ...S.btn(), padding: "10px 18px", fontSize: 18 }}
                 >
                   +
                 </button>
               </div>
+              {addError && (
+                <div role="alert" style={{ color: "#FF6B6B", fontSize: 12, marginBottom: 12 }}>{addError}</div>
+              )}
 
               <div style={{ maxHeight: 400, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
                 {people.map((p, i) => {
@@ -2502,8 +2648,13 @@ export default function VibeShowdown() {
               </div>
               <div style={{ marginTop: 8, fontSize: 11, color: "rgba(255,255,255,0.25)" }}>
                 <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#FF6B6B", marginRight: 4, verticalAlign: "middle" }} /> = penalty assigned.
-                Double-click a name to add/edit penalty.
+                Double-click a name to add or edit one. Anyone still blank can be filled in on the results screen.
               </div>
+              {penalties[CEO_NAME] && (
+                <div style={{ marginTop: 8, fontSize: 11, color: "rgba(255,250,208,0.4)", fontStyle: "italic" }}>
+                  {CEO_NAME}'s penalty on file: {penalties[CEO_NAME]}. He doesn't pitch, so he can't come last. Convenient.
+                </div>
+              )}
             </div>
 
             {/* Right: Rubric */}
@@ -2615,7 +2766,7 @@ export default function VibeShowdown() {
                 boxShadow: "0 6px 32px rgba(0,17,255,0.4)",
               }}
             >
-              Start the Show
+              Let the Games Begin 😈
             </button>
             {people.length < 2 && (
               <p
@@ -2647,21 +2798,30 @@ export default function VibeShowdown() {
         <StarBg />
         {ceoResetBtn}
         {showLock && pendingVoter && (
-          <LockScreen voterName={pendingVoter} onUnlock={unlockAndVote} />
+          <LockScreen
+            voterName={pendingVoter}
+            onUnlock={unlockAndVote}
+            onCancel={() => {
+              setShowLock(false);
+              setPendingVoter(null);
+            }}
+          />
         )}
-        <div style={S.page}>
+        <div className="tk-page" style={S.page}>
           <div style={{ textAlign: "center", marginBottom: 32 }}>
             <div style={{ display: "flex", justifyContent: "center", marginBottom: 14 }}>
               <TenkaraLogo size={24} />
             </div>
-            <div style={{ marginBottom: 12 }}><TechTag>Tenkara Programathon 😈</TechTag></div>
-            <h1 style={{ ...S.title, fontSize: 48, margin: "0 0 8px" }}>
-              Claim Your Name
+            <ShowTitle />
+            <h1 style={{ ...S.title, fontSize: "clamp(26px, 6vw, 38px)", margin: "30px 0 8px" }}>
+              {activeVoter && !isCeo ? `You're in, ${activeVoter}` : "Claim Your Name"}
             </h1>
-            <p style={{ color: "rgba(255,250,208,0.5)", fontSize: 13, margin: 0, fontFamily: "var(--font-mono)", letterSpacing: 1 }}>
+            <p style={{ color: "rgba(255,250,208,0.5)", fontSize: 13, margin: 0, fontFamily: "var(--font-mono)", letterSpacing: 1, lineHeight: 1.6 }}>
               {sessionLocked
-                ? "NAMES LOCKED — AWAITING PRESENTATION ORDER…"
-                : "TAP YOUR NAME TO JOIN THE SESSION"}
+                ? "NAMES LOCKED. EYES ON THE BIG SCREEN."
+                : activeVoter && !isCeo
+                  ? "NOWHERE TO HIDE NOW. WAIT FOR BEN TO START."
+                  : "TAP YOUR NAME TO JOIN. NO TAKE-BACKS."}
             </p>
             <div style={{ marginTop: 16, display: "inline-flex", gap: 24, background: "rgba(0,17,255,0.08)", border: "1px solid rgba(0,17,255,0.25)", borderRadius: 6, padding: "10px 20px", fontSize: 13, fontFamily: "var(--font-mono)", letterSpacing: 1 }}>
               <span style={{ color: "#8FA0FF", display: "inline-flex", alignItems: "center", gap: 8 }}>
@@ -2673,7 +2833,7 @@ export default function VibeShowdown() {
             </div>
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: 14, maxWidth: 860, margin: "0 auto" }}>
+          <div className="tk-name-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: 14, maxWidth: 860, margin: "0 auto" }}>
             {voterOrder.map((p) => {
               const claimed = claimedVoters.has(p);
               const lockedOut = sessionLocked && !claimed;
@@ -2802,10 +2962,10 @@ export default function VibeShowdown() {
         {ceoResetBtn}
         <Confetti active={confetti} />
         <UnicornCelebration active={unicorns} />
-        <div style={S.page}>
+        <div className="tk-page" style={S.page}>
           <div style={{ textAlign: "center", marginBottom: 36 }}>
-            <div style={{ marginBottom: 14 }}><TechTag>Tenkara Programathon 😈</TechTag></div>
-            <h1 style={{ ...S.title, fontSize: 52, margin: 0 }}>What You're Playing For</h1>
+            <div style={{ marginBottom: 14 }}><TechTag color="#FF0202">The Bribes 😈</TechTag></div>
+            <h1 style={{ ...S.title, fontSize: "clamp(34px, 7vw, 52px)", margin: 0 }}>What You're Playing For</h1>
             <p style={{ color: "rgba(255,250,208,0.45)", fontSize: 13, margin: "10px 0 0", fontFamily: "var(--font-mono)", letterSpacing: 1 }}>
               THREE CASH PRIZES. THIRD PLACE FIRST.
             </p>
@@ -2906,14 +3066,14 @@ export default function VibeShowdown() {
       <div style={S.root}>
         <StarBg />
         {ceoResetBtn}
-        <div style={{ ...S.page, textAlign: "center" }}>
+        <div className="tk-page" style={{ ...S.page, textAlign: "center" }}>
           <div style={{ marginBottom: 32 }}>
-            <div style={{ marginBottom: 14 }}><TechTag color="#FF4800">Randomizing Sequence</TechTag></div>
-            <h1 style={{ ...S.title, fontSize: 52, margin: 0 }}>
-              Spinning for Order
+            <div style={{ marginBottom: 14 }}><TechTag color="#FF4800">No Volunteers Needed</TechTag></div>
+            <h1 style={{ ...S.title, fontSize: "clamp(34px, 7vw, 52px)", margin: 0 }}>
+              The Wheel of Misfortune
             </h1>
             <p style={{ color: "rgba(255,250,208,0.45)", fontSize: 13, margin: "10px 0 0", fontFamily: "var(--font-mono)", letterSpacing: 1 }}>
-              THE WHEEL DECIDES THE PRESENTATION ORDER…
+              IT PICKS WHO GOES NEXT. NO SWAPS. NO MERCY.
             </p>
           </div>
           <SpinWheel names={[...claimedVoters].filter((n) => n !== CEO_NAME)} onComplete={onWheelComplete} />
@@ -2950,18 +3110,18 @@ export default function VibeShowdown() {
         <div style={S.root}>
           <StarBg />
         {ceoResetBtn}
-          <div style={{ ...S.page, maxWidth: 680, margin: "0 auto" }}>
+          <div className="tk-page" style={{ ...S.page, maxWidth: 680, margin: "0 auto" }}>
             <div style={{ textAlign: "center", marginBottom: 24 }}>
               <div style={{ marginBottom: 14 }}>
                 <TechTag color={isSelf ? "#FFFAD0" : "#02FF06"}>{isSelf ? "Now Presenting — You" : "Vote Recorded"}</TechTag>
               </div>
-              <h2 style={{ ...S.title, fontSize: 38, margin: "4px 0 0" }}>
-                {isSelf ? `It's your turn, ${activeVoter}` : "Vote Submitted"}
+              <h2 style={{ ...S.title, fontSize: "clamp(28px, 7vw, 38px)", margin: "4px 0 0" }}>
+                {isSelf ? `It's your turn, ${activeVoter}` : "Vote Locked In"}
               </h2>
               <p style={{ color: "rgba(255,250,208,0.5)", fontSize: 13, margin: "8px 0 0", fontFamily: "var(--font-mono)", letterSpacing: 1 }}>
                 {isSelf
-                  ? "SIT BACK WHILE EVERYONE ELSE RATES YOU"
-                  : "WAITING FOR EVERYONE ELSE…"}
+                  ? "EVERYONE IS JUDGING YOU RIGHT NOW. SMILE."
+                  : "NO TAKE-BACKS. WAITING ON EVERYONE ELSE…"}
               </p>
               <div style={{ color: "rgba(255,250,208,0.25)", fontSize: 11, marginTop: 8, fontFamily: "var(--font-mono)", letterSpacing: 1 }}>
                 ROUND {currentRound + 1} / {presentationOrder.length} · RATING: {currentCandidate}
@@ -3028,9 +3188,10 @@ export default function VibeShowdown() {
                     <div style={{ fontSize: 12, fontWeight: 700, color: "#02FF06", marginBottom: 10, fontFamily: "var(--font-mono)", letterSpacing: 2, textTransform: "uppercase" }}>All Votes Are In</div>
                     <button
                       onClick={() => (isLastRound ? calculateAndReveal() : advanceRound())}
-                      style={{ ...S.btn(), fontSize: 16, padding: "14px 40px", animation: "pulse 2s ease-in-out infinite" }}
+                      disabled={tallying}
+                      style={{ ...S.btn(), fontSize: 16, padding: "14px 40px", animation: tallying ? "none" : "pulse 2s ease-in-out infinite", opacity: tallying ? 0.6 : 1 }}
                     >
-                      {isLastRound ? "See Results" : `Next: ${presentationOrder[currentRound + 1]}`}
+                      {tallying ? "Counting the votes…" : isLastRound ? "See Results" : `Next: ${presentationOrder[currentRound + 1]}`}
                     </button>
                   </div>
                 ) : (
@@ -3046,7 +3207,7 @@ export default function VibeShowdown() {
                       }}
                       style={{ ...S.btn("rgba(255,2,2,0.15)", "#FF0202"), fontSize: 13, padding: "10px 28px" }}
                     >
-                      Force {isLastRound ? "Results" : "Next"} ({pendingList.length} missing)
+                      {tallying ? "Counting the votes…" : `Force ${isLastRound ? "Results" : "Next"} (${pendingList.length} missing)`}
                     </button>
                   </div>
                 )}
@@ -3061,7 +3222,7 @@ export default function VibeShowdown() {
       <div style={S.root}>
         <StarBg />
         {ceoResetBtn}
-        <div style={S.page}>
+        <div className="tk-page" style={S.page}>
           {/* Top bar */}
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 24, flexWrap: "wrap", gap: 12 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
@@ -3104,15 +3265,15 @@ export default function VibeShowdown() {
 
           {livePanel}
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 360px", gap: 24, alignItems: "start" }}>
+          <div className="tk-vote-grid" style={{ display: "grid", gridTemplateColumns: "1fr 360px", gap: 24, alignItems: "start" }}>
             {/* LEFT: Scoring card */}
-            <div style={S.card()}>
-              <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 28, paddingBottom: 20, borderBottom: "1px solid rgba(255,255,255,0.1)" }}>
+            <div className="tk-vote-card" style={{ ...S.card(), minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "10px 16px", marginBottom: 28, paddingBottom: 20, borderBottom: "1px solid rgba(255,255,255,0.1)" }}>
                 <div style={{ width: 64, height: 64, borderRadius: "50%", background: candidateColor, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 22, fontWeight: 900, color: "#000", boxShadow: `0 6px 24px ${candidateColor}55`, flexShrink: 0 }}>
                   {initials(currentCandidate)}
                 </div>
-                <div>
-                  <div style={{ color: "rgba(0,17,255,0.85)", fontSize: 11, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase", fontFamily: "var(--font-mono)" }}>Now Rating</div>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ color: "#8FA0FF", fontSize: 11, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase", fontFamily: "var(--font-mono)" }}>Now Rating</div>
                   <div style={{ color: "#FFFAD0", fontWeight: 500, fontSize: 30, lineHeight: 1.1, fontFamily: "var(--font-display)" }}>{currentCandidate}</div>
                 </div>
                 <div style={{ marginLeft: "auto", textAlign: "right" }}>
@@ -3127,9 +3288,9 @@ export default function VibeShowdown() {
                 const val = roundScores[cat.id];
                 return (
                   <div key={cat.id} style={{ marginBottom: 24 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                      <div>
-                        <span style={{ fontSize: 12, marginRight: 8, fontFamily: "var(--font-mono)", color: "#0011FF", fontWeight: 700 }}>{cat.icon}</span>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 10 }}>
+                      <div style={{ minWidth: 0 }}>
+                        <span style={{ fontSize: 12, marginRight: 8, fontFamily: "var(--font-mono)", color: "#8FA0FF", fontWeight: 700 }}>{cat.icon}</span>
                         <strong style={{ color: "#FFFAD0", fontSize: 15 }}>{cat.name}</strong>
                         <div style={{ fontSize: 12, color: "rgba(255,250,208,0.4)", marginTop: 2 }}>{cat.desc}</div>
                       </div>
@@ -3142,13 +3303,17 @@ export default function VibeShowdown() {
                     </div>
                     <div style={{ display: "flex", gap: 8 }}>
                       {[1, 2, 3, 4, 5].map((n) => (
-                        <button key={n} onClick={() => setScore(cat.id, n)} style={{
+                        <button key={n} onClick={() => setScore(cat.id, n)} aria-label={`${cat.name}: ${n} out of 5`} aria-pressed={val === n} style={{
                           flex: 1, height: 48, borderRadius: 12, border: "none", cursor: "pointer", fontWeight: 900, fontSize: 16, fontFamily: "inherit",
                           background: val >= n ? `linear-gradient(135deg, ${AVATAR_COLORS[((val - 1) * 4) % AVATAR_COLORS.length]}, ${AVATAR_COLORS[(val * 3) % AVATAR_COLORS.length]})` : "rgba(255,255,255,0.07)",
                           color: val >= n ? "#000" : "rgba(255,255,255,0.3)", transition: "all 0.15s",
                           transform: val === n ? "scale(1.08)" : "scale(1)", boxShadow: val === n ? "0 4px 16px rgba(0,0,0,0.3)" : "none",
                         }}>{n}</button>
                       ))}
+                    </div>
+                    {/* What the chosen score means, so phones don't need the guide below */}
+                    <div aria-live="polite" style={{ minHeight: 18, marginTop: 8, fontSize: 12, lineHeight: 1.4, color: val ? "#FFFAD0" : "rgba(255,250,208,0.3)" }}>
+                      {val ? cat.rubric[val - 1] : "Tap a score to see what it means"}
                     </div>
                   </div>
                 );
@@ -3178,7 +3343,7 @@ export default function VibeShowdown() {
             </div>
 
             {/* RIGHT: Rubric sidebar */}
-            <div style={{ position: "sticky", top: 24 }}>
+            <div className="tk-rubric-side" style={{ position: "sticky", top: 24, minWidth: 0 }}>
               <div style={S.card("rgba(255,255,255,0.05)")}>
                 <span style={S.label}>Scoring Guide</span>
                 <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -3203,453 +3368,257 @@ export default function VibeShowdown() {
   }
 
   /* ═══════════════════════════════════════════════════════════════
-     PHASE: RESULTS — Scratch-off Lottery Reveal!
+     PHASE: RESULTS — Host scratches a card, it counts 3, 2, 1, then shows
+     who placed there. One card at a time; nothing reveals on its own.
   ═══════════════════════════════════════════════════════════════ */
   if (phase === "results") {
     const RANK_STYLES = [
-      {
-        bg: "linear-gradient(135deg, #FFFAD022, #FFFAD008)",
-        border: "#FFFAD0",
-        glow: "#FFFAD066",
-        label: "01 — CHAMPION",
-        labelColor: "#FFFAD0",
-      },
-      {
-        bg: "linear-gradient(135deg, #0011FF22, #0011FF08)",
-        border: "#0011FF",
-        glow: "#0011FF66",
-        label: "02 — RUNNER-UP",
-        labelColor: "#8FA0FF",
-      },
-      {
-        bg: "linear-gradient(135deg, #8FA0FF22, #8FA0FF08)",
-        border: "#8FA0FF",
-        glow: "#8FA0FF44",
-        label: "03 — THIRD PLACE",
-        labelColor: "#8FA0FF",
-      },
+      { bg: "linear-gradient(135deg, #FFFAD022, #FFFAD008)", border: "#FFFAD0", glow: "#FFFAD066", label: "01 — CHAMPION", labelColor: "#FFFAD0" },
+      { bg: "linear-gradient(135deg, #0011FF22, #0011FF08)", border: "#0011FF", glow: "#0011FF66", label: "02 — RUNNER-UP", labelColor: "#8FA0FF" },
+      { bg: "linear-gradient(135deg, #8FA0FF22, #8FA0FF08)", border: "#8FA0FF", glow: "#8FA0FF44", label: "03 — THIRD PLACE", labelColor: "#8FA0FF" },
     ];
-    const LAST_STYLE = {
-      bg: "rgba(255,2,2,0.06)",
-      border: "rgba(255,2,2,0.25)",
-      label: "LAST PLACE",
-      labelColor: "#FF0202",
-    };
+    const LAST_STYLE = { bg: "rgba(255,2,2,0.08)", border: "rgba(255,2,2,0.5)", label: "LAST PLACE — DINNER IS SERVED", labelColor: "#FF0202" };
+    const FOIL_BY_PRIZE = { 1: "gold", 2: "silver", 3: "bronze" };
 
     const revealedCount = revealed.filter(Boolean).length;
 
     return (
       <div style={S.root}>
-
         <StarBg />
         {ceoResetBtn}
         <Confetti active={confetti} />
         <UnicornCelebration active={unicorns} />
         <SadRain active={sadRain} />
-        <div style={S.page}>
-          <div style={{ textAlign: "center", marginBottom: 32 }}>
+        <div className="tk-page" style={S.page}>
+          <div style={{ textAlign: "center", marginBottom: 28 }}>
             <div style={{ display: "flex", justifyContent: "center", marginBottom: 14 }}>
               <TenkaraLogo size={24} />
             </div>
-            <div style={{ marginBottom: 12 }}><TechTag color="#02FF06">Results Compiled · Field Tested</TechTag></div>
-            <h1 style={{ ...S.title, fontSize: 60, margin: 0 }}>
-              The Results Are In
-            </h1>
-            <p
-              style={{
-                color: "rgba(255,250,208,0.45)",
-                margin: "10px 0 0",
-                fontSize: 13,
-                fontFamily: "var(--font-mono)",
-                letterSpacing: 1,
-              }}
-            >
+            <div style={{ marginBottom: 12 }}><TechTag color="#FF0202">Votes Counted · No Appeals</TechTag></div>
+            <h1 style={{ ...S.title, fontSize: "clamp(40px, 9vw, 64px)", margin: 0 }}>Judgment Day</h1>
+            <p style={{ color: "rgba(255,250,208,0.55)", margin: "12px 0 0", fontSize: 13, fontFamily: "var(--font-mono)", letterSpacing: 1 }}>
               {revealedCount === 0
-                ? "SCRATCH EACH CARD TO REVEAL — OR AUTO-REVEAL LAST TO FIRST"
+                ? "SCRATCH A CARD, THEN 3, 2, 1. START FROM THE BOTTOM."
                 : allRevealed
-                  ? "ALL RESULTS COMPILED — FIELD TESTED"
+                  ? "THAT'S EVERYONE. NO APPEALS."
                   : `${revealedCount} OF ${results.length} REVEALED…`}
             </p>
+            {!allRevealed && (
+              <button
+                type="button"
+                onClick={revealNext}
+                disabled={countingIdx !== -1}
+                style={{ ...liveBtn("transparent", "rgba(255,250,208,0.6)"), marginTop: 14, opacity: countingIdx !== -1 ? 0.4 : 1 }}
+              >
+                Reveal next without scratching
+              </button>
+            )}
           </div>
 
-          {!allRevealed && (
-            <div
-              style={{
-                textAlign: "center",
-                marginBottom: 32,
-                display: "flex",
-                gap: 16,
-                justifyContent: "center",
-                flexWrap: "wrap",
-              }}
-            >
-              <button
-                onClick={triggerAutoReveal}
-                disabled={autoRevealing}
-                style={{
-                  ...S.btn("#0011FF", "#FFFAD0"),
-                  fontSize: 18,
-                  padding: "18px 48px",
-                  boxShadow:
-                    "0 8px 40px rgba(0,17,255,0.5), 0 0 0 3px rgba(255,250,208,0.2)",
-                  animation: autoRevealing
-                    ? "none"
-                    : "pulse 2s ease-in-out infinite",
-                  opacity: autoRevealing ? 0.6 : 1,
-                }}
-              >
-                {autoRevealing
-                  ? "Revealing…"
-                  : "Auto Reveal (Last → First)"}
-              </button>
-            </div>
-          )}
-
-          <div
-            style={{
-              maxWidth: 800,
-              margin: "0 auto",
-              display: "flex",
-              flexDirection: "column",
-              gap: 14,
-            }}
-          >
+          <div style={{ maxWidth: 800, margin: "0 auto", display: "flex", flexDirection: "column", gap: 14 }}>
             {results.map((r, i) => {
               const isRev = revealed[i];
-              const rank = i + 1;
+              const counting = countingIdx === i;
+              const place = i + 1;
               const isLast = i === results.length - 1 && results.length > 1;
-              const rs =
-                rank <= 3
-                  ? RANK_STYLES[i]
-                  : isLast
-                    ? LAST_STYLE
-                    : null;
-              const personColor =
-                AVATAR_COLORS[people.indexOf(r.name) % AVATAR_COLORS.length];
+              const prize = r.prizeRank ? PRIZES[r.prizeRank] : null;
+              const rs = r.prizeRank ? RANK_STYLES[r.prizeRank - 1] : isLast ? LAST_STYLE : null;
+              const foil = FOIL_BY_PRIZE[r.prizeRank] || (isLast ? "red" : "blue");
+              const foilLabel = prize
+                ? `${prize.place.toUpperCase()} · ${prize.amount}`
+                : isLast
+                  ? "LAST PLACE · THE PENALTY"
+                  : `PLACE ${place}`;
+              const personColor = AVATAR_COLORS[people.indexOf(r.name) % AVATAR_COLORS.length];
 
               return (
                 <div
                   key={r.name}
+                  id={`result-card-${i}`}
                   style={{
                     position: "relative",
-                    borderRadius: 20,
+                    borderRadius: 6,
                     overflow: "hidden",
-                    border: `1px solid ${isRev && rs ? rs.border : "rgba(255,255,255,0.08)"}`,
-                    background:
-                      isRev && rs ? rs.bg : "rgba(255,255,255,0.04)",
-                    boxShadow:
-                      isRev && rs && rank <= 3
-                        ? `0 0 32px ${rs.glow}`
-                        : "none",
-                    transition: "all 0.6s ease",
-                    transform:
-                      isRev && rank === 1 ? "scale(1.02)" : "scale(1)",
-                    animation: isRev
-                      ? "slideInUp 0.6s ease backwards"
-                      : "none",
-                    animationDelay: isRev ? "0.1s" : "0s",
+                    border: `1px solid ${isRev && rs ? rs.border : "rgba(255,250,208,0.12)"}`,
+                    background: isRev && rs ? rs.bg : "rgba(255,255,255,0.04)",
+                    boxShadow: isRev && prize ? `0 0 32px ${rs.glow}` : "none",
+                    transition: "border-color 0.6s ease, box-shadow 0.6s ease",
                   }}
                 >
-                  {/* Scratch overlay — interactive lottery ticket */}
-                  {!isRev && !autoRevealing && (
-                    <div
-                      style={{
-                        position: "absolute",
-                        inset: 0,
-                        zIndex: 10,
-                        borderRadius: 20,
-                      }}
-                    >
-                      <ScratchCard
-                        width={800}
-                        height={100}
-                        onComplete={() => revealSlot(i)}
-                      >
-                        <div
-                          style={{
-                            color: "rgba(255,255,255,0.15)",
-                            fontSize: 13,
-                            fontWeight: 700,
-                          }}
-                        >
-                          #{rank}
-                        </div>
-                      </ScratchCard>
-                    </div>
+                  {!isRev && !counting && (
+                    <ScratchCard
+                      width={800}
+                      height={100}
+                      color={foil}
+                      label={foilLabel}
+                      disabled={countingIdx !== -1}
+                      onComplete={() => startReveal(i)}
+                    />
                   )}
 
-                  {/* Auto-reveal overlay */}
-                  {!isRev && autoRevealing && (
-                    <div
-                      style={{
-                        position: "absolute",
-                        inset: 0,
-                        zIndex: 10,
-                        background:
-                          "linear-gradient(135deg, #060a2e 0%, #0011FF 50%, #060a2e 100%)",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        gap: 8,
-                        borderRadius: 6,
-                        animation:
-                          revealingIdx === i
-                            ? "scratchOff 0.8s ease forwards"
-                            : "none",
-                      }}
-                    >
-                      {Array.from({ length: 9 }).map((_, j) => (
-                        <span
-                          key={j}
-                          style={{
-                            fontFamily: "var(--font-mono)",
-                            fontSize: 20,
-                            fontWeight: 700,
-                            color: j % 2 ? "#FFFAD0" : "rgba(255,250,208,0.4)",
-                          }}
-                        >
-                          &gt;
-                        </span>
-                      ))}
-                      <div
-                        style={{
-                          position: "absolute",
-                          color: "rgba(255,250,208,0.4)",
-                          fontSize: 10,
-                          letterSpacing: 2,
-                          fontFamily: "var(--font-mono)",
-                          textTransform: "uppercase",
-                          bottom: 12,
-                        }}
-                      >
-                        Locked
-                      </div>
-                    </div>
+                  {counting && (
+                    <CardCountdown
+                      stepMs={prize || isLast ? 1200 : 800}
+                      color={rs ? rs.labelColor : "#FFFAD0"}
+                      onComplete={() => revealSlot(i)}
+                    />
                   )}
 
-                  {/* Content */}
-                  <div style={{ padding: 20 }}>
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 16,
-                        marginBottom: isRev ? 16 : 0,
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: 56,
-                          height: 56,
-                          borderRadius: "50%",
-                          flexShrink: 0,
-                          background: rs
-                            ? `linear-gradient(135deg, ${rs.border}44, ${rs.border}22)`
-                            : "rgba(255,255,255,0.06)",
-                          border: `2px solid ${rs ? rs.border : "rgba(255,255,255,0.1)"}`,
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontSize:
-                            rank <= 3 ? 20 : isLast ? 18 : 16,
-                          fontWeight: 700,
-                          fontFamily: "var(--font-mono)",
-                          color: rs ? rs.labelColor : "#888",
-                        }}
-                      >
-                        {rank <= 3
-                          ? String(rank).padStart(2, "0")
-                          : isLast
-                            ? "XX"
-                            : `#${rank}`}
-                      </div>
-
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 12,
-                          flex: 1,
-                        }}
-                      >
+                  {isRev && (
+                    <div style={{ padding: 20, animation: "bounceIn 0.7s ease" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 16 }}>
                         <div
                           style={{
-                            width: 44,
-                            height: 44,
+                            width: 56,
+                            height: 56,
                             borderRadius: "50%",
-                            background: personColor,
                             flexShrink: 0,
+                            background: rs ? `linear-gradient(135deg, ${rs.border}44, ${rs.border}22)` : "rgba(255,255,255,0.06)",
+                            border: `2px solid ${rs ? rs.border : "rgba(255,255,255,0.1)"}`,
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "center",
-                            fontSize: 14,
-                            fontWeight: 900,
-                            color: "#000",
+                            fontSize: prize ? 20 : 16,
+                            fontWeight: 700,
+                            fontFamily: "var(--font-mono)",
+                            color: rs ? rs.labelColor : "#888",
                           }}
                         >
-                          {initials(r.name)}
+                          {prize ? String(r.prizeRank).padStart(2, "0") : isLast ? "😈" : `#${place}`}
                         </div>
-                        <div>
+
+                        <div style={{ display: "flex", alignItems: "center", gap: 12, flex: 1, minWidth: 0 }}>
                           <div
                             style={{
-                              color: rs ? rs.labelColor : "#fff",
+                              width: 44,
+                              height: 44,
+                              borderRadius: "50%",
+                              background: personColor,
+                              flexShrink: 0,
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              fontSize: 14,
                               fontWeight: 900,
-                              fontSize: 20,
+                              color: "#000",
                             }}
                           >
-                            {r.name}
+                            {initials(r.name)}
                           </div>
-                          {rs && (
-                            <div
-                              style={{
-                                fontSize: 11,
-                                fontWeight: 700,
-                                letterSpacing: 1.5,
-                                color: rs.labelColor,
-                                opacity: 0.8,
-                              }}
-                            >
-                              {rs.label}
-                            </div>
-                          )}
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ color: rs ? rs.labelColor : "#fff", fontWeight: 900, fontSize: 22 }}>{r.name}</div>
+                            {rs && (
+                              <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.5, color: rs.labelColor, opacity: 0.8, fontFamily: "var(--font-mono)" }}>
+                                {rs.label}
+                              </div>
+                            )}
+                            {r.skipped && (
+                              <div style={{ fontSize: 11, color: "rgba(255,250,208,0.55)", marginTop: 2 }}>
+                                Scored into the top three, but isn't eligible for it. Everyone below moved up.
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div style={{ textAlign: "right" }}>
+                          <div style={{ fontSize: 38, fontWeight: 900, color: rs ? rs.labelColor : "#fff", lineHeight: 1 }}>{r.total}</div>
+                          <div style={{ fontSize: 12, color: "rgba(255,255,255,0.3)" }}>/ 50 pts</div>
                         </div>
                       </div>
 
-                      <div style={{ textAlign: "right" }}>
-                        <div
-                          style={{
-                            fontSize: 38,
-                            fontWeight: 900,
-                            color: rs ? rs.labelColor : "#fff",
-                            lineHeight: 1,
-                          }}
-                        >
-                          {r.total}
+                      {/* Category breakdown — CEO score plus team score, out of 10 */}
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 8, marginBottom: 14 }}>
+                        {r.catBreakdown.map((cb) => (
+                          <div key={cb.id} style={{ background: "rgba(255,255,255,0.04)", borderRadius: 4, padding: "8px 6px", textAlign: "center" }}>
+                            <div style={{ fontSize: 12, marginBottom: 2, fontFamily: "var(--font-mono)", color: "#8FA0FF" }}>{cb.icon}</div>
+                            <div style={{ fontSize: 10, color: "rgba(255,255,255,0.4)", marginBottom: 4, lineHeight: 1.2 }}>{cb.name}</div>
+                            <div style={{ fontSize: 18, fontWeight: 900, color: "#fff" }}>{Math.round((cb.ceo + cb.team) * 10) / 10}</div>
+                            <div style={{ fontSize: 9, color: "rgba(255,255,255,0.2)" }}>/10</div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Who voted what (host only) */}
+                      {isCeo && r.voterAudit && (
+                        <details style={{ marginTop: 8, cursor: "pointer" }}>
+                          <summary style={{ fontSize: 11, color: "rgba(255,255,255,0.3)", fontWeight: 600, letterSpacing: 1, textTransform: "uppercase", listStyle: "none", textAlign: "center", padding: "6px 0" }}>
+                            View individual votes ({r.voterAudit.length + 1} voters)
+                          </summary>
+                          <div style={{ marginTop: 8, background: "rgba(0,0,0,0.2)", borderRadius: 4, padding: 12, maxHeight: 200, overflowY: "auto" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0", borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
+                              <div style={{ width: 80, fontSize: 11, fontWeight: 700, color: "#FFFAD0" }}>CEO (Ben)</div>
+                              {CATEGORIES.map((cat) => (
+                                <div key={cat.id} style={{ flex: 1, textAlign: "center", fontSize: 12, color: "#FFFAD0", fontWeight: 700 }}>{r.ceoBreakdown?.[cat.id] || "—"}</div>
+                              ))}
+                              <div style={{ width: 50, textAlign: "right", fontSize: 12, fontWeight: 800, color: "#FFFAD0" }}>{r.ceoTotal}</div>
+                            </div>
+                            {r.voterAudit.map((v) => (
+                              <div key={v.name} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0", borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
+                                <div style={{ width: 80, fontSize: 11, color: "rgba(255,255,255,0.5)", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v.name}</div>
+                                {CATEGORIES.map((cat) => (
+                                  <div key={cat.id} style={{ flex: 1, textAlign: "center", fontSize: 12, color: "rgba(255,255,255,0.4)" }}>{v.scores[cat.id] || "—"}</div>
+                                ))}
+                                <div style={{ width: 50, textAlign: "right", fontSize: 12, fontWeight: 700, color: "rgba(255,255,255,0.5)" }}>{v.total}</div>
+                              </div>
+                            ))}
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0 0", marginTop: 4 }}>
+                              <div style={{ width: 80, fontSize: 9, color: "rgba(255,255,255,0.2)" }}>VOTER</div>
+                              {CATEGORIES.map((cat) => (
+                                <div key={cat.id} style={{ flex: 1, textAlign: "center", fontSize: 9, color: "rgba(255,255,255,0.2)" }}>{cat.icon}</div>
+                              ))}
+                              <div style={{ width: 50, textAlign: "right", fontSize: 9, color: "rgba(255,255,255,0.2)" }}>TOTAL</div>
+                            </div>
+                          </div>
+                        </details>
+                      )}
+
+                      {isLast && (
+                        <div style={{ marginTop: 14, textAlign: "center", padding: "16px 20px", background: "rgba(255,2,2,0.07)", borderRadius: 6, border: "1px solid rgba(255,2,2,0.25)" }}>
+                          <div style={{ fontSize: 11, marginBottom: 8, animation: "sadDrip 2s ease-in-out infinite", fontFamily: "var(--font-mono)", letterSpacing: 3, color: "#FF0202", textTransform: "uppercase" }}>
+                            Dinner is served
+                          </div>
+                          <div style={{ fontSize: 16, color: "#FFFAD0", fontStyle: "italic", fontFamily: "var(--font-display)" }}>
+                            {SAD_QUOTES[r.name.length % SAD_QUOTES.length]}
+                          </div>
+                          {penalties[r.name] ? (
+                            <div style={{ marginTop: 14, padding: "16px 18px", background: "rgba(255,2,2,0.12)", border: "2px solid rgba(255,2,2,0.5)", borderRadius: 6, animation: "bounceIn 0.8s ease 0.6s backwards" }}>
+                              <div style={{ fontFamily: "var(--font-mono)", fontSize: 11, fontWeight: 700, letterSpacing: 3, color: "#FF0202", textTransform: "uppercase", marginBottom: 6 }}>
+                                {r.name} must eat
+                              </div>
+                              <div style={{ fontFamily: "var(--font-display)", fontSize: 26, color: "#FFFAD0", lineHeight: 1.25 }}>
+                                {penalties[r.name]}
+                              </div>
+                            </div>
+                          ) : (
+                            isCeo && (
+                              <PenaltyInput
+                                name={r.name}
+                                onSave={(text) => setPenalties((prev) => ({ ...prev, [r.name]: text }))}
+                              />
+                            )
+                          )}
                         </div>
-                        <div
-                          style={{
-                            fontSize: 12,
-                            color: "rgba(255,255,255,0.3)",
-                          }}
-                        >
-                          / 50 pts
+                      )}
+
+                      <div
+                        style={{
+                          marginTop: 14,
+                          textAlign: "center",
+                          padding: prize ? "14px 16px" : "10px 16px",
+                          borderRadius: 6,
+                          border: `1px solid ${prize ? "rgba(255,250,208,0.4)" : "rgba(255,250,208,0.12)"}`,
+                          background: prize ? "rgba(255,250,208,0.07)" : "transparent",
+                        }}
+                      >
+                        <div style={{ fontFamily: "var(--font-mono)", fontSize: 10, fontWeight: 700, letterSpacing: 2, color: "rgba(255,250,208,0.5)", textTransform: "uppercase", marginBottom: 4 }}>
+                          {prize ? `${prize.place} wins` : "Takes home"}
+                        </div>
+                        <div style={{ fontFamily: "var(--font-display)", fontWeight: 500, color: "#FFFAD0", lineHeight: 1.1, fontSize: r.prizeRank === 1 ? 44 : prize ? 32 : 16 }}>
+                          {prize ? prize.amount : SHIRT_PRIZE}
                         </div>
                       </div>
                     </div>
-
-                    {isRev && (
-                      <>
-                        {/* Category breakdown — blended scores */}
-                        <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 8, marginBottom: 14 }}>
-                          {r.catBreakdown.map((cb) => (
-                            <div key={cb.id} style={{ background: "rgba(255,255,255,0.04)", borderRadius: 10, padding: "8px 6px", textAlign: "center" }}>
-                              <div style={{ fontSize: 16, marginBottom: 2 }}>{cb.icon}</div>
-                              <div style={{ fontSize: 10, color: "rgba(255,255,255,0.4)", marginBottom: 4, lineHeight: 1.2 }}>{cb.name}</div>
-                              <div style={{ fontSize: 18, fontWeight: 900, color: "#fff" }}>
-                                {Math.round((cb.ceo + cb.team) * 10) / 10}
-                              </div>
-                              <div style={{ fontSize: 9, color: "rgba(255,255,255,0.2)" }}>/10</div>
-                            </div>
-                          ))}
-                        </div>
-
-                        {/* Hover audit trail (CEO only) */}
-                        {isCeo && r.voterAudit && (
-                          <details style={{ marginTop: 8, cursor: "pointer" }}>
-                            <summary style={{ fontSize: 11, color: "rgba(255,255,255,0.3)", fontWeight: 600, letterSpacing: 1, textTransform: "uppercase", listStyle: "none", textAlign: "center", padding: "6px 0" }}>
-                              View individual votes ({r.voterAudit.length + 1} voters)
-                            </summary>
-                            <div style={{ marginTop: 8, background: "rgba(0,0,0,0.2)", borderRadius: 12, padding: 12, maxHeight: 200, overflowY: "auto" }}>
-                              {/* CEO row */}
-                              <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0", borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
-                                <div style={{ width: 80, fontSize: 11, fontWeight: 700, color: "#FFE66D" }}>CEO (Ben)</div>
-                                {CATEGORIES.map((cat) => (
-                                  <div key={cat.id} style={{ flex: 1, textAlign: "center", fontSize: 12, color: "#FFE66D", fontWeight: 700 }}>{r.ceoBreakdown?.[cat.id] || "—"}</div>
-                                ))}
-                                <div style={{ width: 50, textAlign: "right", fontSize: 12, fontWeight: 800, color: "#FFE66D" }}>{r.ceoTotal}</div>
-                              </div>
-                              {/* Team rows */}
-                              {r.voterAudit.map((v) => (
-                                <div key={v.name} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0", borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
-                                  <div style={{ width: 80, fontSize: 11, color: "rgba(255,255,255,0.5)", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v.name}</div>
-                                  {CATEGORIES.map((cat) => (
-                                    <div key={cat.id} style={{ flex: 1, textAlign: "center", fontSize: 12, color: "rgba(255,255,255,0.4)" }}>{v.scores[cat.id] || "—"}</div>
-                                  ))}
-                                  <div style={{ width: 50, textAlign: "right", fontSize: 12, fontWeight: 700, color: "rgba(255,255,255,0.5)" }}>{v.total}</div>
-                                </div>
-                              ))}
-                              {/* Header row */}
-                              <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0 0", marginTop: 4 }}>
-                                <div style={{ width: 80, fontSize: 9, color: "rgba(255,255,255,0.2)" }}>VOTER</div>
-                                {CATEGORIES.map((cat) => (
-                                  <div key={cat.id} style={{ flex: 1, textAlign: "center", fontSize: 9, color: "rgba(255,255,255,0.2)" }}>{cat.icon}</div>
-                                ))}
-                                <div style={{ width: 50, textAlign: "right", fontSize: 9, color: "rgba(255,255,255,0.2)" }}>TOTAL</div>
-                              </div>
-                            </div>
-                          </details>
-                        )}
-
-                        {isLast && (
-                          <div style={{ marginTop: 14, textAlign: "center" }}>
-                            <div style={{
-                              padding: "16px 20px", background: "rgba(255,2,2,0.07)",
-                              borderRadius: 6, border: "1px solid rgba(255,2,2,0.2)", marginBottom: 8,
-                            }}>
-                              <div style={{ fontSize: 11, marginBottom: 8, animation: "sadDrip 2s ease-in-out infinite", fontFamily: "var(--font-mono)", letterSpacing: 3, color: "#FF0202", textTransform: "uppercase" }}>
-                                Critical — Last Place
-                              </div>
-                              <div style={{ fontSize: 15, color: "#FFFAD0", fontStyle: "italic", fontFamily: "var(--font-display)", marginBottom: penalties[r.name] ? 12 : 0 }}>
-                                {SAD_QUOTES[r.name.length % SAD_QUOTES.length]}
-                              </div>
-                              {penalties[r.name] && (
-                                <div style={{
-                                  marginTop: 8, padding: "14px 18px",
-                                  background: "linear-gradient(135deg, rgba(255,50,50,0.15), rgba(255,50,50,0.05))",
-                                  border: "2px solid rgba(255,50,50,0.4)", borderRadius: 14,
-                                  animation: "bounceIn 0.8s ease",
-                                }}>
-                                  <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 3, color: "rgba(255,50,50,0.5)", textTransform: "uppercase", marginBottom: 6 }}>
-                                    THE PENALTY
-                                  </div>
-                                  <div style={{
-                                    fontSize: 18, fontWeight: 900, color: "#FF6B6B", lineHeight: 1.4,
-                                  }}>
-                                    {r.name} must eat:
-                                  </div>
-                                  <div style={{
-                                    fontSize: 16, color: "#fff", fontWeight: 700, marginTop: 6, lineHeight: 1.5,
-                                    background: "linear-gradient(90deg, #FF6B6B, #ff9f43, #FF6B6B)",
-                                    backgroundSize: "200%", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent",
-                                    animation: "textShine 3s linear infinite",
-                                  }}>
-                                    {penalties[r.name]}
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                        <div
-                          style={{
-                            marginTop: 14,
-                            textAlign: "center",
-                            padding: PRIZES[rank] ? "14px 16px" : "10px 16px",
-                            borderRadius: 6,
-                            border: `1px solid ${PRIZES[rank] ? "rgba(255,250,208,0.4)" : "rgba(255,250,208,0.12)"}`,
-                            background: PRIZES[rank] ? "rgba(255,250,208,0.07)" : "transparent",
-                          }}
-                        >
-                          <div style={{ fontFamily: "var(--font-mono)", fontSize: 10, fontWeight: 700, letterSpacing: 2, color: "rgba(255,250,208,0.5)", textTransform: "uppercase", marginBottom: 4 }}>
-                            {PRIZES[rank] ? `${PRIZES[rank].place} wins` : "Takes home"}
-                          </div>
-                          <div style={{ fontFamily: "var(--font-display)", fontWeight: 500, color: "#FFFAD0", lineHeight: 1.1, fontSize: rank === 1 ? 44 : PRIZES[rank] ? 32 : 16 }}>
-                            {prizeForRank(rank)}
-                          </div>
-                        </div>
-                      </>
-                    )}
-                  </div>
+                  )}
                 </div>
               );
             })}
@@ -3657,10 +3626,7 @@ export default function VibeShowdown() {
 
           {allRevealed && isCeo && (
             <div style={{ textAlign: "center", marginTop: 40 }}>
-              <button
-                onClick={resetShow}
-                style={{ ...S.btn(), fontSize: 14, padding: "14px 36px" }}
-              >
+              <button onClick={resetShow} style={{ ...S.btn(), fontSize: 14, padding: "14px 36px" }}>
                 New Show
               </button>
             </div>
@@ -3679,6 +3645,7 @@ export default function VibeShowdown() {
         <StarBg />
         {ceoResetBtn}
         <div
+          className="tk-page"
           style={{
             ...S.page,
             display: "flex",
@@ -3691,9 +3658,9 @@ export default function VibeShowdown() {
           }}
         >
           <TenkaraLogo size={40} />
-          <div><TechTag color="#02FF06">Session Complete · Field Tested</TechTag></div>
-          <h1 style={{ ...S.title, fontSize: 44, margin: 0 }}>
-            Voting Has Concluded
+          <div><TechTag color="#FF0202">Ballots Sealed · No Take-Backs</TechTag></div>
+          <h1 style={{ ...S.title, fontSize: "clamp(32px, 8vw, 44px)", margin: 0 }}>
+            The Votes Are In
           </h1>
           <p
             style={{
@@ -3707,9 +3674,9 @@ export default function VibeShowdown() {
               textTransform: "uppercase",
             }}
           >
-            All votes are locked in. Thanks for participating.
+            Nothing you can do about it now.
             <br />
-            Ben is about to reveal the results live…
+            Eyes on the big screen. Ben is about to scratch off the results.
           </p>
           <div
             style={{

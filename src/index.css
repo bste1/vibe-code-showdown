@@ -280,3 +280,46 @@ body {
     opacity: 1;
   }
 }
+
+/* Embers drifting up from the bottom of the page */
+.tk-ember {
+  position: absolute;
+  bottom: -12px;
+  border-radius: 50%;
+  opacity: 0;
+  box-shadow: 0 0 8px currentColor;
+  animation: emberRise linear infinite;
+}
+
+@keyframes emberRise {
+  0% { transform: translate(0, 0) scale(1); opacity: 0; }
+  10% { opacity: 0.75; }
+  60% { opacity: 0.35; }
+  100% { transform: translate(24px, -70vh) scale(0.3); opacity: 0; }
+}
+
+.tk-wobble {
+  animation: tkWobble 2.6s ease-in-out infinite;
+  transform-origin: 50% 80%;
+}
+
+@keyframes tkWobble {
+  0%, 100% { transform: rotate(-10deg); }
+  50% { transform: rotate(10deg); }
+}
+
+/* Phones: one column, tighter edges, bigger tap targets */
+@media (max-width: 760px) {
+  .tk-page { padding: 30px 14px 36px !important; }
+  .tk-setup-grid,
+  .tk-vote-grid { grid-template-columns: minmax(0, 1fr) !important; }
+  .tk-rubric-side { position: static !important; }
+  .tk-vote-card { padding: 18px 14px !important; }
+  .tk-name-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px !important; }
+  .tk-hide-narrow { display: none !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tk-ember { display: none; }
+  .tk-wobble { animation: none; }
+}

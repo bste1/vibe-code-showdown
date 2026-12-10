@@ -11,7 +11,7 @@ import {
   syncFromHost,
   toBroadcast,
 } from "../src/live.js";
-import { computeResults } from "../src/scoring.js";
+import { computeResults, placeResults } from "../src/scoring.js";
 
 const T0 = 1_000_000;
 const run = (live, type, now, extra) => reduceLive(live, { type, ...extra }, now, CFG);
@@ -114,4 +114,28 @@ test("only presenters are ranked, and a tie goes to the CEO's pick", () => {
   const ranked = computeResults(rows, ["Ana", "Bo"], CATS);
   assert.deepEqual(ranked.map((r) => r.name), ["Bo", "Ana"]);
   assert.equal(ranked[0].total, ranked[1].total);
+});
+
+const names = (list) => list.map((r) => r.name);
+const byScore = (...list) => list.map((name) => ({ name }));
+
+test("someone barred from the top three is skipped and the next person moves up", () => {
+  const placed = placeResults(byScore("Ana", "Sam", "Bo", "Cy", "Di"), ["Sam"]);
+  assert.deepEqual(names(placed), ["Ana", "Bo", "Cy", "Sam", "Di"]);
+  assert.deepEqual(placed.map((r) => r.prizeRank), [1, 2, 3, null, null]);
+  assert.equal(placed[3].skipped, true);
+});
+
+test("the barred person keeps their place when outside the top three, and can come last", () => {
+  const mid = placeResults(byScore("Ana", "Bo", "Cy", "Di", "Sam", "Ed"), ["Sam"]);
+  assert.deepEqual(names(mid), ["Ana", "Bo", "Cy", "Di", "Sam", "Ed"]);
+  assert.equal(mid[4].skipped, false);
+  const last = placeResults(byScore("Ana", "Bo", "Cy", "Di", "Sam"), ["Sam"]);
+  assert.equal(names(last).at(-1), "Sam");
+});
+
+test("with few presenters the barred person still never gets a cash place", () => {
+  const placed = placeResults(byScore("Sam", "Ana", "Bo"), ["Sam"]);
+  assert.deepEqual(names(placed), ["Ana", "Bo", "Sam"]);
+  assert.deepEqual(placed.map((r) => r.prizeRank), [1, 2, null]);
 });
