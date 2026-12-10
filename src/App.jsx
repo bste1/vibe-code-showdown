@@ -1241,21 +1241,27 @@ function LivePanel({ live, cfg, isHost, online, me, canRaise, handUp, onAction, 
 }
 
 /* ─── PARTICIPATION TROPHY SHIRT ─────────────────────────────── */
-function ShirtArt({ width = 220 }) {
+const SHIRT_IMAGES = [
+  { side: "Front", src: "/images/shirt-front.png", alt: "Front of the shirt: Participation Trophy Winner" },
+  { side: "Back", src: "/images/shirt-back.png", alt: "Back of the shirt: I lost the Tenkara Hackathon, but everyone's a winner" },
+];
+
+function ShirtReveal() {
   return (
-    <svg width={width} viewBox="0 0 240 200" role="img" aria-label="Participation trophy T-shirt" style={{ display: "block", margin: "0 auto" }}>
-      <path
-        d="M82 14 L32 34 L8 80 L42 98 L58 76 L58 188 L182 188 L182 76 L198 98 L232 80 L208 34 L158 14 C150 36 90 36 82 14 Z"
-        fill="#0011FF"
-        stroke="#FFFAD0"
-        strokeWidth="3"
-        strokeLinejoin="round"
-      />
-      <path d="M82 14 C90 44 150 44 158 14" fill="none" stroke="#FFFAD0" strokeWidth="3" />
-      <text x="120" y="96" textAnchor="middle" fontFamily="var(--font-mono)" fontSize="12" fontWeight="700" letterSpacing="2" fill="#FFFAD0">PARTICIPATION</text>
-      <text x="120" y="116" textAnchor="middle" fontFamily="var(--font-mono)" fontSize="12" fontWeight="700" letterSpacing="2" fill="#FFFAD0">TROPHY</text>
-      <text x="120" y="150" textAnchor="middle" fontFamily="var(--font-mono)" fontSize="16" fontWeight="700" letterSpacing="3" fill="#FFFAD0" opacity="0.6">&gt;&gt;&gt;&gt;&gt;</text>
-    </svg>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 16 }}>
+      {SHIRT_IMAGES.map((img, i) => (
+        <figure key={img.side} style={{ margin: 0, animation: `bounceIn 0.8s ease ${i * 0.7}s backwards` }}>
+          <img
+            src={img.src}
+            alt={img.alt}
+            style={{ display: "block", width: "100%", aspectRatio: "1 / 1", objectFit: "contain", background: "#fff", borderRadius: 6, border: "1px solid rgba(255,250,208,0.25)" }}
+          />
+          <figcaption style={{ marginTop: 8, fontFamily: "var(--font-mono)", fontSize: 11, fontWeight: 700, letterSpacing: 3, color: "rgba(255,250,208,0.55)", textTransform: "uppercase" }}>
+            {img.side}
+          </figcaption>
+        </figure>
+      ))}
+    </div>
   );
 }
 
@@ -1843,6 +1849,15 @@ export default function VibeShowdown() {
   useEffect(() => {
     setWantHand(null);
   }, [currentRound]);
+
+  // Fetch the shirt photos during the intro so the reveal isn't a blank box
+  // while they download.
+  useEffect(() => {
+    if (phase !== "prizes") return;
+    SHIRT_IMAGES.forEach(({ src }) => {
+      new Image().src = src;
+    });
+  }, [phase]);
 
   // Keep the prize being revealed in the middle of the screen.
   useEffect(() => {
@@ -2856,9 +2871,9 @@ export default function VibeShowdown() {
                   />
                 )}
                 {prizePhase >= 9 && (
-                  <div style={{ animation: "bounceIn 0.8s ease" }}>
-                    <ShirtArt />
-                    <div style={{ ...S.title, fontSize: 40, marginTop: 14 }}>{SHIRT_PRIZE}</div>
+                  <div>
+                    <ShirtReveal />
+                    <div style={{ ...S.title, fontSize: 40, marginTop: 18 }}>{SHIRT_PRIZE}</div>
                     <p style={{ color: "rgba(255,250,208,0.55)", fontSize: 15, margin: "10px 0 0" }}>
                       For everyone outside the top three. You showed up. Here is a shirt that says so.
                     </p>
