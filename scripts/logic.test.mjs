@@ -161,6 +161,16 @@ test("a presenter nobody scored is left out instead of coming last on zero", () 
   assert.deepEqual(placeResults(ranked, []).map((r) => r.prizeRank), [1, 2]);
 });
 
+test("two people barred from the top three: both are skipped and three others take the cash", () => {
+  const placed = placeResults(
+    ["Ben", "Sam", "Ana", "Bo", "Cy", "Di"].map((name) => ({ name })),
+    ["Sam", "Ben"]
+  );
+  assert.deepEqual(placed.map((r) => r.name), ["Ana", "Bo", "Cy", "Ben", "Sam", "Di"]);
+  assert.deepEqual(placed.map((r) => r.prizeRank), [1, 2, 3, null, null, null]);
+  assert.deepEqual(placed.map((r) => r.skipped), [false, false, false, true, true, false]);
+});
+
 const names = (list) => list.map((r) => r.name);
 const byScore = (...list) => list.map((name) => ({ name }));
 

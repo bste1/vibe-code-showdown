@@ -150,7 +150,7 @@ const DEFAULT_PENALTIES = {
 
 // These people compete and can come last, but can't take first, second or
 // third. If their score puts them there, the next person moves up.
-const NO_PODIUM = ["Sam"];
+const NO_PODIUM = ["Sam", CEO_NAME];
 
 // Pitches first, ahead of the wheel. The wheel orders everyone else.
 const FIRST_UP = ["Sam", "Sammy"];
@@ -2766,7 +2766,7 @@ export default function VibeShowdown() {
               )}
               {penalties[CEO_NAME] && (
                 <div style={{ marginTop: 8, fontSize: 11, color: "rgba(255,250,208,0.4)", fontStyle: "italic" }}>
-                  {CEO_NAME} is playing too. His penalty if he comes last: {penalties[CEO_NAME]}.
+                  {CEO_NAME} is playing too, but can't take first, second or third. His penalty if he comes last: {penalties[CEO_NAME]}.
                 </div>
               )}
             </div>
