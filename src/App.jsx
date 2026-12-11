@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useId } from "react";
 import { supabase, fetchAllRows, withRetry } from "./supabase";
 import { computeResults, placeResults } from "./scoring";
 import {
@@ -220,11 +220,45 @@ const SAD_QUOTES = [
   '"Chew slowly. Everyone is watching."',
 ];
 
-// Cash for the top three. Everyone else takes home the shirt.
+// Prizes for the top three. Everyone else takes home the shirt.
+// `short` goes on the sealed cards and countdowns; the rest is the reveal.
 const PRIZES = {
-  1: { place: "First Place", amount: "$5,000", color: "#FFFAD0" },
-  2: { place: "Second Place", amount: "$2,500", color: "#2D4BFF" },
-  3: { place: "Third Place", amount: "$1,000", color: "#8FA0FF" },
+  1: {
+    place: "First Place",
+    short: "The Trip",
+    color: "#FFFAD0",
+    title: "A Week Anywhere on Earth",
+    cap: "Up to $8,500",
+    line: "Seven days for you and a plus-one, anywhere in the world.",
+    perks: ["Airfare, lodging, food, childcare: covered", "Up to $8,500 total", "Redeem within a year", "PTO included, your balance untouched"],
+    quip: "Pick somewhere with bad wifi.",
+  },
+  2: {
+    place: "Second Place",
+    short: "Ben's Credit Card",
+    color: "#C7CEFF",
+    title: "Ben's Credit Card",
+    cap: "$2,500 to splurge",
+    line: "A shopping day at the mall. $2,500 on whatever your dear heart desires.",
+    perks: ["One shopping day", "$2,500 limit", "Your call what it buys"],
+    quip: "He will try not to look at the receipt.",
+  },
+  3: {
+    place: "Third Place",
+    short: "The Feast",
+    color: "#8FA0FF",
+    title: "A Feast on Ben",
+    cap: "Up to $1,500",
+    line: "You, a plus-one and a few close friends, all expenses paid, at a nice-ass place.",
+    perks: ["Michelin star, experimental, whatever", "$1,500 limit", "All expenses paid"],
+    quip: "Order the thing nobody can pronounce.",
+  },
+};
+
+const ordinal = (n) => {
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 13) return `${n}th`;
+  return `${n}${["th", "st", "nd", "rd"][n % 10] || "th"}`;
 };
 // The prize intro, one full screen each: scratch, count down, reveal.
 const PRIZE_STEPS = [
@@ -331,6 +365,251 @@ function Confetti({ active }) {
 }
 
 /* ─── BIG COUNTDOWN ──────────────────────────────────────────── */
+/* ─── PRIZE ART (one small animated scene per prize) ─────────── */
+const REDUCED_MOTION =
+  typeof window !== "undefined" && !!window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// Counts from 0 up to `target` once, easing out. Timer-driven so it still
+// finishes in a tab that isn't being painted.
+function useCountUp(target, ms = 2200, delay = 600) {
+  const [n, setN] = useState(REDUCED_MOTION ? target : 0);
+  useEffect(() => {
+    if (REDUCED_MOTION) return undefined;
+    let tick = null;
+    const wait = setTimeout(() => {
+      const t0 = Date.now();
+      tick = setInterval(() => {
+        const p = Math.min((Date.now() - t0) / ms, 1);
+        setN(Math.round(target * (1 - Math.pow(1 - p, 3))));
+        if (p >= 1) clearInterval(tick);
+      }, 40);
+    }, delay);
+    return () => {
+      clearTimeout(wait);
+      if (tick) clearInterval(tick);
+    };
+  }, [target, ms, delay]);
+  return n;
+}
+
+const ART_VIEWBOX = "0 0 400 260";
+const artSvg = { display: "block", width: "100%", height: "100%", overflow: "visible" };
+
+// First place: a plane circling a spinning globe. The plane is drawn twice,
+// once behind the globe and once in front (clipped to the near half of the orbit).
+function TripArt() {
+  const id = useId().replace(/:/g, "");
+  const orbit = "M 40 130 A 160 46 0 1 0 360 130 A 160 46 0 1 0 40 130";
+  const plane = (
+    <g transform={REDUCED_MOTION ? "translate(300 168) rotate(-20)" : undefined}>
+      {!REDUCED_MOTION && <animateMotion dur="7s" repeatCount="indefinite" rotate="auto" path={orbit} />}
+      <path
+        transform="scale(1.5)"
+        d="M14 0 L4 -2 L-2 -11 L-6 -11 L-3 -2 L-10 -1.5 L-13 -5 L-15 -5 L-13.5 0 L-15 5 L-13 5 L-10 1.5 L-3 2 L-6 11 L-2 11 L4 2 Z"
+        fill="#FFFAD0"
+        stroke="#050505"
+        strokeWidth="0.8"
+        strokeLinejoin="round"
+      />
+    </g>
+  );
+  const sparkle = "M0 -7 L1.6 -1.6 L7 0 L1.6 1.6 L0 7 L-1.6 1.6 L-7 0 L-1.6 -1.6 Z";
+  return (
+    <svg viewBox={ART_VIEWBOX} style={artSvg}>
+      <defs>
+        <radialGradient id={`${id}-sea`} cx="38%" cy="32%" r="80%">
+          <stop offset="0%" stopColor="#3D55FF" />
+          <stop offset="55%" stopColor="#0011FF" />
+          <stop offset="100%" stopColor="#000A8C" />
+        </radialGradient>
+        <clipPath id={`${id}-globe`}>
+          <circle cx="200" cy="130" r="78" />
+        </clipPath>
+        <clipPath id={`${id}-near`}>
+          <rect x="-60" y="130" width="520" height="220" />
+        </clipPath>
+      </defs>
+
+      <circle cx="200" cy="130" r="104" fill="#0011FF" opacity="0.18" />
+      {[[52, 44, 0], [352, 58, 0.6], [338, 214, 1.1], [66, 208, 1.5]].map(([x, y, d]) => (
+        <g key={`${x}-${y}`} transform={`translate(${x} ${y})`}>
+          <path className="tk-twinkle" style={{ animationDelay: `${d}s` }} d={sparkle} fill="#FFFAD0" />
+        </g>
+      ))}
+
+      <g transform="rotate(-18 200 130)">
+        <path className="tk-orbit" d={orbit} fill="none" stroke="#FFFAD0" strokeOpacity="0.45" strokeWidth="1.5" />
+        {plane}
+      </g>
+
+      <circle cx="200" cy="130" r="78" fill={`url(#${id}-sea)`} />
+      <g clipPath={`url(#${id}-globe)`} fill="none" stroke="#FFFAD0" strokeWidth="1.2" strokeOpacity="0.5">
+        <path d="M118 130 Q200 152 282 130" />
+        <path d="M128 92 Q200 112 272 92" />
+        <path d="M128 168 Q200 190 272 168" />
+        <path d="M150 62 Q200 76 250 62" />
+        <path d="M150 198 Q200 214 250 198" />
+        {[0, -1.5, -3, -4.5].map((d) => (
+          <ellipse key={d} className="tk-meridian" style={{ animationDelay: `${d}s` }} cx="200" cy="130" rx="78" ry="78" vectorEffect="non-scaling-stroke" />
+        ))}
+      </g>
+      <circle cx="200" cy="130" r="78" fill="none" stroke="#FFFAD0" strokeWidth="2.5" />
+
+      <g transform="rotate(-18 200 130)" clipPath={`url(#${id}-near)`}>
+        <path className="tk-orbit" d={orbit} fill="none" stroke="#FFFAD0" strokeOpacity="0.85" strokeWidth="1.5" />
+        {plane}
+      </g>
+    </svg>
+  );
+}
+
+// Second place: Ben's card, the charge climbing to the limit, the receipt
+// printing out from under it, then the stamp.
+function CardArt() {
+  const id = useId().replace(/:/g, "");
+  const spent = useCountUp(2500, 2200, 700);
+  return (
+    <svg viewBox={ART_VIEWBOX} style={artSvg}>
+      <defs>
+        <linearGradient id={`${id}-card`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#2D4BFF" />
+          <stop offset="60%" stopColor="#0011FF" />
+          <stop offset="100%" stopColor="#000A8C" />
+        </linearGradient>
+        <clipPath id={`${id}-clip`}>
+          <rect x="60" y="30" width="230" height="144" rx="14" />
+        </clipPath>
+      </defs>
+
+      {/* shopping bags */}
+      <g className="tk-bag" style={{ animationDelay: "0.2s" }}>
+        <path d="M322 196 q0 -20 14 -20 q14 0 14 20" fill="none" stroke="#FFFAD0" strokeWidth="3" />
+        <rect x="312" y="194" width="48" height="54" rx="3" fill="#FFFAD0" />
+        <rect x="312" y="194" width="48" height="10" fill="#E6E2C0" />
+      </g>
+      <g className="tk-bag" style={{ animationDelay: "0.7s" }}>
+        <path d="M358 212 q0 -14 10 -14 q10 0 10 14" fill="none" stroke="#8FA0FF" strokeWidth="3" />
+        <rect x="350" y="210" width="36" height="38" rx="3" fill="#8FA0FF" />
+        <rect x="350" y="210" width="36" height="8" fill="#6E84FF" />
+      </g>
+
+      {/* receipt, printing out from behind the card */}
+      <g className="tk-print">
+        <path d="M112 150 H248 V246 l-8.5 6 l-8.5 -6 l-8.5 6 l-8.5 -6 l-8.5 6 l-8.5 -6 l-8.5 6 l-8.5 -6 l-8.5 6 l-8.5 -6 l-8.5 6 l-8.5 -6 l-8.5 6 l-8.5 -6 l-8.5 6 l-8.5 -6 Z" fill="#FFFAD0" />
+        <g stroke="#050505" strokeOpacity="0.55" strokeWidth="3" strokeLinecap="round">
+          <path d="M126 190 H190 M216 190 H234" />
+          <path d="M126 203 H176 M216 203 H234" />
+          <path d="M126 216 H198 M216 216 H234" />
+        </g>
+        <text x="126" y="238" fontFamily="var(--font-mono)" fontWeight="700" fontSize="11" fill="#050505">TOTAL</text>
+        <text x="234" y="238" textAnchor="end" fontFamily="var(--font-mono)" fontWeight="700" fontSize="11" fill="#FF0202">OUCH</text>
+      </g>
+
+      {/* the card */}
+      <g className="tk-card-wob">
+        <rect x="60" y="30" width="230" height="144" rx="14" fill={`url(#${id}-card)`} stroke="#FFFAD0" strokeWidth="2" />
+        <g clipPath={`url(#${id}-clip)`}>
+          <path className="tk-shine" d="M-10 30 L40 30 L0 174 L-50 174 Z" fill="#FFFFFF" opacity="0.22" />
+        </g>
+        <circle cx="84" cy="56" r="8" fill="none" stroke="#FFFAD0" strokeWidth="2.5" />
+        <circle cx="95" cy="56" r="8" fill="none" stroke="#FFFAD0" strokeWidth="2.5" />
+        <text x="112" y="61" fontFamily="var(--font-display)" fontSize="15" fill="#FFFAD0">Tenkara</text>
+        <rect x="78" y="78" width="36" height="27" rx="5" fill="#FFFAD0" />
+        <path d="M78 91.5 H114 M90 78 V105 M102 78 V105" stroke="#050505" strokeOpacity="0.35" strokeWidth="1.2" />
+        <g fill="none" stroke="#FFFAD0" strokeWidth="2.2" strokeLinecap="round" opacity="0.8">
+          <path d="M246 80 q7 11 0 22" />
+          <path d="M255 75 q11 16 0 32" />
+          <path d="M264 70 q15 21 0 42" />
+        </g>
+        <text x="78" y="139" fontFamily="var(--font-mono)" fontWeight="700" fontSize="27" fill="#FFFAD0">
+          ${spent.toLocaleString("en-US")}
+        </text>
+        <text x="78" y="160" fontFamily="var(--font-mono)" fontWeight="700" fontSize="11" letterSpacing="2" fill="#FFFAD0" opacity="0.85">BEN STERN</text>
+        <text x="272" y="160" textAnchor="end" fontFamily="var(--font-mono)" fontSize="9" letterSpacing="1" fill="#FFFAD0" opacity="0.7">VALID: ONE DAY</text>
+      </g>
+
+      {/* the stamp */}
+      <g transform="rotate(-12 262 132)">
+        <g className="tk-stamp">
+          <rect x="204" y="114" width="118" height="36" rx="5" fill="#050505" fillOpacity="0.55" stroke="#02FF06" strokeWidth="3" />
+          <text x="263" y="139" textAnchor="middle" fontFamily="var(--font-mono)" fontWeight="700" fontSize="17" letterSpacing="2" fill="#02FF06">APPROVED</text>
+        </g>
+      </g>
+    </svg>
+  );
+}
+
+// Third place: the cloche comes off, the plate steams, the stars arrive one by one.
+function FeastArt() {
+  const id = useId().replace(/:/g, "");
+  const star = (cx, cy, delay) => (
+    <g key={cx} transform={`translate(${cx} ${cy})`}>
+      <g className="tk-pop" style={{ animationDelay: `${delay}s` }} fill="#FF0202">
+        {[0, 60, 120, 180, 240, 300].map((a) => (
+          <circle key={a} cx={10 * Math.cos((a * Math.PI) / 180)} cy={10 * Math.sin((a * Math.PI) / 180)} r="7" />
+        ))}
+        <circle r="9" />
+        <circle r="3" fill="#FFFAD0" />
+      </g>
+    </g>
+  );
+  return (
+    <svg viewBox={ART_VIEWBOX} style={artSvg}>
+      <defs>
+        <linearGradient id={`${id}-dome`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#FFFFFF" />
+          <stop offset="45%" stopColor="#C7CEFF" />
+          <stop offset="100%" stopColor="#6E84FF" />
+        </linearGradient>
+      </defs>
+
+      {/* Kept left of centre: the lifted cloche takes the top right. */}
+      {star(112, 52, 1.7)}
+      {star(166, 38, 2.1)}
+      {star(220, 52, 2.5)}
+
+      {/* fork and knife */}
+      <g className="tk-pop" style={{ animationDelay: "0.3s" }} fill="none" stroke="#FFFAD0" strokeWidth="5" strokeLinecap="round">
+        <path d="M52 226 V150 M40 118 V140 q0 12 12 12 q12 0 12 -12 V118 M52 118 V140" />
+        <path d="M88 226 V118 q16 10 16 44 H88" fill="#FFFAD0" strokeLinejoin="round" />
+      </g>
+
+      {/* table, plate, the dish */}
+      <path d="M20 232 H380" stroke="#FFFAD0" strokeOpacity="0.35" strokeWidth="2" />
+      <ellipse cx="200" cy="216" rx="124" ry="15" fill="#FFFAD0" />
+      <ellipse cx="200" cy="213" rx="92" ry="9" fill="#E6E2C0" />
+      <path d="M146 212 Q152 170 200 168 Q250 170 254 212 Z" fill="#FF4800" />
+      <path d="M160 204 Q176 180 200 178" fill="none" stroke="#FFFAD0" strokeOpacity="0.6" strokeWidth="4" strokeLinecap="round" />
+      <circle cx="226" cy="196" r="6" fill="#02FF06" />
+      <circle cx="212" cy="204" r="4" fill="#02FF06" />
+      <g className="tk-pop" style={{ animationDelay: "1.5s" }}>
+        <path d="M200 172 V134" stroke="#FFFAD0" strokeWidth="2.5" />
+        <rect x="200" y="134" width="54" height="18" fill="#FF0202" />
+        <text x="227" y="147" textAnchor="middle" fontFamily="var(--font-mono)" fontWeight="700" fontSize="10" letterSpacing="1" fill="#FFFAD0">ON BEN</text>
+      </g>
+      {[[168, 0], [186, 0.8], [150, 1.5]].map(([x, d]) => (
+        <path key={x} className="tk-steam" style={{ animationDelay: `${1.4 + d}s` }} d={`M${x} 162 q-7 -10 0 -20 q7 -10 0 -20`} fill="none" stroke="#FFFAD0" strokeWidth="3" strokeLinecap="round" />
+      ))}
+
+      {/* the cloche, lifted off and held up to the right */}
+      <g className="tk-cloche">
+        <path d="M108 214 A92 86 0 0 1 292 214 Z" fill={`url(#${id}-dome)`} stroke="#FFFAD0" strokeWidth="2.5" strokeLinejoin="round" />
+        <path d="M138 176 A66 62 0 0 1 176 142" fill="none" stroke="#FFFFFF" strokeOpacity="0.8" strokeWidth="5" strokeLinecap="round" />
+        <circle cx="200" cy="122" r="10" fill="#C7CEFF" stroke="#FFFAD0" strokeWidth="2.5" />
+      </g>
+    </svg>
+  );
+}
+
+function PrizeArt({ rank, height }) {
+  const Art = rank === 1 ? TripArt : rank === 2 ? CardArt : FeastArt;
+  return (
+    <div aria-hidden="true" style={{ height, aspectRatio: "400 / 260", maxWidth: "100%", flexShrink: 0 }}>
+      <Art />
+    </div>
+  );
+}
+
 const BIG_COUNT_MS = 2000; // how long each of 3, 2, 1 stays up
 const DARK_BEAT_MS = 1300; // the held breath between "1" and the reveal
 
@@ -399,8 +678,8 @@ function BigCountdown({ label, color = "#FFFAD0", stepMs = BIG_COUNT_MS, onCompl
   );
 }
 
-/** Full-screen moment for a cash place or last place, after its countdown. */
-function PlaceSplash({ tag, name, color, score, amount, penalty, quote, onClose }) {
+/** Full-screen moment for a prize place or last place, after its countdown. */
+function PlaceSplash({ tag, name, color, score, prize, prizeRank, penalty, quote, onClose }) {
   useScrollLock();
   useEffect(() => {
     const onKey = (e) => {
@@ -428,10 +707,12 @@ function PlaceSplash({ tag, name, color, score, amount, penalty, quote, onClose 
         <div style={{ fontFamily: "var(--font-mono)", fontSize: "clamp(13px, 1.6vw, 22px)", letterSpacing: "0.25em", color: "rgba(255,250,208,0.55)" }}>
           {score} / 25 PTS
         </div>
-        {amount && (
-          <div className="tk-fade-late" style={{ animationDelay: "0.9s" }}>
+        {prize && (
+          <div className="tk-fade-late" style={{ animationDelay: "0.9s", display: "flex", flexDirection: "column", alignItems: "center", gap: "clamp(4px, 1vh, 10px)" }}>
             <div style={{ fontFamily: "var(--font-mono)", fontSize: "clamp(11px, 1.3vw, 16px)", letterSpacing: "0.4em", color: "rgba(255,250,208,0.5)", textTransform: "uppercase" }}>Wins</div>
-            <div style={{ fontFamily: "var(--font-display)", fontWeight: 500, fontSize: "clamp(56px, min(11vw, 20vh), 200px)", lineHeight: 1, color: "#FFFAD0" }}>{amount}</div>
+            <PrizeArt rank={prizeRank} height="clamp(64px, 15vh, 170px)" />
+            <div style={{ fontFamily: "var(--font-display)", fontWeight: 500, fontSize: "clamp(30px, min(6vw, 9vh), 88px)", lineHeight: 1, color: "#FFFAD0" }}>{prize.title}</div>
+            <div style={{ fontFamily: "var(--font-mono)", fontSize: "clamp(11px, 1.3vw, 16px)", letterSpacing: "0.25em", color: "rgba(255,250,208,0.6)", textTransform: "uppercase" }}>{prize.cap}</div>
           </div>
         )}
         {quote && (
@@ -3083,19 +3364,20 @@ export default function VibeShowdown() {
         <div style={stage}>
           <TechTag color="#FF0202">The Bribes 😈</TechTag>
           <h1 style={{ ...S.title, fontSize: "clamp(34px, min(6vw, 9vh), 72px)", margin: 0 }}>What You're Playing For</h1>
-          <div>
-            <div style={{ ...tag, color: PRIZES[1].color }}>First Place</div>
-            <div style={{ fontFamily: "var(--font-display)", fontWeight: 500, fontSize: "clamp(80px, min(15vw, 22vh), 240px)", lineHeight: 1, letterSpacing: "-0.03em", color: "#FFFAD0", textShadow: "0 0 80px rgba(255,250,208,0.35)" }}>
-              {PRIZES[1].amount}
-            </div>
-          </div>
-          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "12px clamp(28px, 7vw, 110px)" }}>
-            {[2, 3].map((rank) => (
-              <div key={rank}>
-                <div style={{ ...tag, fontSize: "clamp(12px, 1.5vw, 20px)", color: "#8FA0FF" }}>{PRIZES[rank].place}</div>
-                <div style={{ fontFamily: "var(--font-display)", fontWeight: 500, fontSize: "clamp(48px, min(8vw, 12vh), 130px)", lineHeight: 1, color: "#FFFAD0" }}>{PRIZES[rank].amount}</div>
-              </div>
-            ))}
+          {/* Podium order: second, first (bigger), third. */}
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", justifyContent: "center", gap: "16px clamp(20px, 4vw, 64px)" }}>
+            {[2, 1, 3].map((rank) => {
+              const pz = PRIZES[rank];
+              const big = rank === 1;
+              return (
+                <div key={rank} style={{ width: big ? "min(400px, 90vw)" : "min(300px, 90vw)", display: "flex", flexDirection: "column", alignItems: "center", gap: "clamp(4px, 0.9vh, 8px)" }}>
+                  <PrizeArt rank={rank} height={big ? "clamp(90px, 21vh, 220px)" : "clamp(70px, 15vh, 160px)"} />
+                  <div style={{ ...tag, fontSize: "clamp(11px, 1.3vw, 18px)", color: big ? "#FFD700" : "#8FA0FF" }}>{pz.place}</div>
+                  <div style={{ fontFamily: "var(--font-display)", fontWeight: 500, fontSize: big ? "clamp(24px, min(3.3vw, 5.2vh), 50px)" : "clamp(20px, min(2.6vw, 4.2vh), 38px)", lineHeight: 1.05, color: "#FFFAD0" }}>{pz.title}</div>
+                  <div style={{ fontFamily: "var(--font-mono)", fontSize: "clamp(10px, 1.1vw, 14px)", letterSpacing: 2, color: "rgba(255,250,208,0.55)", textTransform: "uppercase" }}>{pz.cap}</div>
+                </div>
+              );
+            })}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap", justifyContent: "center" }}>
             {SHIRT_IMAGES.map((img) => (
@@ -3174,17 +3456,30 @@ export default function VibeShowdown() {
               </button>
             </>
           ) : (
-            <div key={step.key} className="tk-shake" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "clamp(10px, 2.4vh, 28px)", width: "100%" }}>
+            <div key={step.key} className="tk-shake" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "clamp(8px, 2vh, 26px)", width: "100%" }}>
               <div style={{ ...tag, color }}>{prize ? `${prize.place} wins` : "Everyone else wins"}</div>
               {prize ? (
                 <>
+                  <PrizeArt rank={step.rank} height="clamp(110px, 26vh, 300px)" />
                   <div
                     className="tk-prize-slam"
-                    style={{ fontFamily: "var(--font-display)", fontWeight: 500, fontSize: step.rank === 1 ? "min(27vw, 56vh)" : "min(23vw, 48vh)", lineHeight: 0.95, letterSpacing: "-0.03em", color: "#FFFAD0", textShadow: `0 0 100px ${color}` }}
+                    style={{ fontFamily: "var(--font-display)", fontWeight: 500, fontSize: `clamp(36px, min(${Math.min(8, 150 / prize.title.length).toFixed(2)}vw, 12vh), 128px)`, lineHeight: 1, letterSpacing: "-0.02em", maxWidth: "100%", textWrap: "balance", color: "#FFFAD0", textShadow: `0 0 80px ${color}` }}
                   >
-                    {prize.amount}
+                    {prize.title}
                   </div>
-                  <div style={{ ...tag, fontSize: "clamp(13px, 1.8vw, 24px)", color: "rgba(255,250,208,0.55)" }}>Cash</div>
+                  <p style={{ margin: 0, maxWidth: 1000, textWrap: "balance", color: "rgba(255,250,208,0.85)", fontSize: "clamp(16px, min(2.1vw, 3.4vh), 28px)", lineHeight: 1.3 }}>
+                    {prize.line}
+                  </p>
+                  <div className="tk-fade-late" style={{ animationDelay: "1.2s", display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 8, maxWidth: 1100 }}>
+                    {prize.perks.map((perk) => (
+                      <span key={perk} style={{ fontFamily: "var(--font-mono)", fontWeight: 700, fontSize: "clamp(10px, 1.15vw, 14px)", letterSpacing: 1, textTransform: "uppercase", color: "#FFFAD0", border: "1px solid rgba(255,250,208,0.35)", background: "rgba(255,250,208,0.06)", borderRadius: 4, padding: "6px 12px" }}>
+                        {perk}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="tk-fade-late" style={{ animationDelay: "1.9s", fontFamily: "var(--font-display)", fontStyle: "italic", fontSize: "clamp(15px, min(1.8vw, 3vh), 24px)", color: "rgba(255,250,208,0.6)" }}>
+                    {prize.quip}
+                  </div>
                 </>
               ) : (
                 <div className="tk-prize-slam" style={{ width: "100%" }}>
@@ -3537,7 +3832,7 @@ export default function VibeShowdown() {
     const isLastIdx = (i) => i === results.length - 1 && results.length > 1;
     const leftOut = presentationOrder.filter((n) => !results.some((r) => r.name === n));
 
-    // Cash places and last place count down on the whole screen, then get a
+    // Prize places and last place count down on the whole screen, then get a
     // screen to themselves. Everyone else counts down inside their card.
     const counting = countingIdx !== -1 ? results[countingIdx] : null;
     const countingPrize = counting?.prizeRank ? PRIZES[counting.prizeRank] : null;
@@ -3560,7 +3855,7 @@ export default function VibeShowdown() {
         {countingBig && (
           <BigCountdown
             key={countingIdx}
-            label={countingPrize ? `${countingPrize.place} · ${countingPrize.amount} goes to…` : "And in last place…"}
+            label={countingPrize ? `${countingPrize.place} · ${countingPrize.short} goes to…` : "And in last place…"}
             color={countingPrize ? RANK_STYLES[results[countingIdx].prizeRank - 1].labelColor : "#FF0202"}
             onComplete={() => revealSlot(countingIdx)}
           />
@@ -3572,7 +3867,8 @@ export default function VibeShowdown() {
             name={splash.name}
             color={splashPrize ? (splash.prizeRank === 1 ? "#FFD700" : RANK_STYLES[splash.prizeRank - 1].labelColor) : "#FF0202"}
             score={splash.total}
-            amount={splashPrize ? splashPrize.amount : null}
+            prize={splashPrize}
+            prizeRank={splash.prizeRank}
             quote={splashPrize ? null : SAD_QUOTES[splash.name.length % SAD_QUOTES.length]}
             penalty={splashPrize ? null : penalties[splash.name]}
             onClose={closeSplash}
@@ -3619,7 +3915,7 @@ export default function VibeShowdown() {
               const rs = r.prizeRank ? RANK_STYLES[r.prizeRank - 1] : isLast ? LAST_STYLE : null;
               const foil = FOIL_BY_PRIZE[r.prizeRank] || (isLast ? "red" : "blue");
               const foilLabel = prize
-                ? `${prize.place.toUpperCase()} · ${prize.amount}`
+                ? `${prize.place.toUpperCase()} · ${prize.short.toUpperCase()}`
                 : isLast
                   ? "LAST PLACE · THE PENALTY"
                   : `PLACE ${place}`;
@@ -3704,9 +4000,14 @@ export default function VibeShowdown() {
                               </div>
                             )}
                             {r.skipped && (
-                              <div style={{ fontSize: 11, color: "rgba(255,250,208,0.55)", marginTop: 2 }}>
-                                Scored into the top three, but isn't eligible for it. Everyone below moved up.
-                              </div>
+                              <>
+                                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.5, color: "#FFD700", fontFamily: "var(--font-mono)", textTransform: "uppercase", marginTop: 2 }}>
+                                  Scored {ordinal(r.naturalRank)} overall
+                                </div>
+                                <div style={{ fontSize: 11, color: "rgba(255,250,208,0.55)", marginTop: 2 }}>
+                                  That's where the votes put {r.name}. Not taking a prize, so everyone below moved up.
+                                </div>
+                              </>
                             )}
                             {r.tied && (
                               <div style={{ fontSize: 11, color: "rgba(255,250,208,0.55)", marginTop: 2 }}>
@@ -3812,9 +4113,17 @@ export default function VibeShowdown() {
                         <div style={{ fontFamily: "var(--font-mono)", fontSize: 10, fontWeight: 700, letterSpacing: 2, color: "rgba(255,250,208,0.5)", textTransform: "uppercase", marginBottom: 4 }}>
                           {prize ? `${prize.place} wins` : "Takes home"}
                         </div>
-                        <div style={{ fontFamily: "var(--font-display)", fontWeight: 500, color: "#FFFAD0", lineHeight: 1.1, fontSize: r.prizeRank === 1 ? 44 : prize ? 32 : 16 }}>
-                          {prize ? prize.amount : SHIRT_PRIZE}
+                        <div style={{ fontFamily: "var(--font-display)", fontWeight: 500, color: "#FFFAD0", lineHeight: 1.1, fontSize: r.prizeRank === 1 ? 38 : prize ? 30 : 16 }}>
+                          {prize ? prize.title : SHIRT_PRIZE}
                         </div>
+                        {prize && (
+                          <>
+                            <div style={{ fontSize: 13, color: "rgba(255,250,208,0.75)", marginTop: 6 }}>{prize.line}</div>
+                            <div style={{ fontFamily: "var(--font-mono)", fontSize: 10, letterSpacing: 1, color: "rgba(255,250,208,0.5)", textTransform: "uppercase", marginTop: 6 }}>
+                              {prize.perks.join(" · ")}
+                            </div>
+                          </>
+                        )}
                       </div>
                     </div>
                   )}

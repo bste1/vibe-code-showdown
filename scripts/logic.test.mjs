@@ -169,6 +169,8 @@ test("two people barred from the top three: both are skipped and three others ta
   assert.deepEqual(placed.map((r) => r.name), ["Ana", "Bo", "Cy", "Ben", "Sam", "Di"]);
   assert.deepEqual(placed.map((r) => r.prizeRank), [1, 2, 3, null, null, null]);
   assert.deepEqual(placed.map((r) => r.skipped), [false, false, false, true, true, false]);
+  // Where the votes alone put each of them: Ben first and Sam second, on show but unpaid.
+  assert.deepEqual(placed.map((r) => r.naturalRank), [3, 4, 5, 1, 2, 6]);
 });
 
 const names = (list) => list.map((r) => r.name);

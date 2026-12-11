@@ -395,7 +395,130 @@ body {
   animation-delay: 2s;
 }
 
+/* Prize art. Origins are in the art's own 400x260 coordinates. */
+.tk-meridian {
+  transform-box: view-box;
+  transform-origin: 200px 130px;
+  animation: tkMeridian 6s linear infinite;
+}
+
+/* A circle seen edge-on as the globe turns: width follows the cosine. */
+@keyframes tkMeridian {
+  0% { transform: scaleX(1); }
+  25% { transform: scaleX(0.707); }
+  50% { transform: scaleX(0); }
+  75% { transform: scaleX(-0.707); }
+  100% { transform: scaleX(-1); }
+}
+
+.tk-orbit {
+  stroke-dasharray: 3 9;
+  animation: tkDash 0.9s linear infinite;
+}
+
+@keyframes tkDash {
+  to { stroke-dashoffset: 12; }
+}
+
+.tk-twinkle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: tkTwinkle 1.9s ease-in-out infinite;
+}
+
+@keyframes tkTwinkle {
+  0%, 100% { transform: scale(0.35); opacity: 0.25; }
+  50% { transform: scale(1); opacity: 1; }
+}
+
+.tk-card-wob {
+  transform-box: view-box;
+  transform-origin: 175px 102px;
+  animation: tkCardWob 3.4s ease-in-out infinite;
+}
+
+@keyframes tkCardWob {
+  0%, 100% { transform: rotate(-9deg) translateY(0); }
+  50% { transform: rotate(-4deg) translateY(-5px); }
+}
+
+.tk-shine {
+  animation: tkShine 2.8s ease-in-out infinite;
+}
+
+@keyframes tkShine {
+  0%, 20% { transform: translateX(0); }
+  70%, 100% { transform: translateX(360px); }
+}
+
+.tk-print {
+  animation: tkPrint 2.4s steps(14) 0.6s both;
+}
+
+@keyframes tkPrint {
+  from { transform: translateY(-104px); }
+  to { transform: translateY(0); }
+}
+
+.tk-stamp {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: tkStamp 0.45s cubic-bezier(0.2, 1.5, 0.4, 1) 3.1s both;
+}
+
+@keyframes tkStamp {
+  from { transform: scale(2.6); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+.tk-bag {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: tkBag 1.4s ease-in-out infinite;
+}
+
+@keyframes tkBag {
+  0%, 100% { transform: translateY(0) rotate(0); }
+  35% { transform: translateY(-9px) rotate(-5deg); }
+  60% { transform: translateY(0) rotate(3deg); }
+}
+
+.tk-cloche {
+  transform-box: view-box;
+  transform-origin: 292px 214px;
+  animation: tkCloche 1s cubic-bezier(0.3, 1.25, 0.5, 1) 0.8s both;
+}
+
+@keyframes tkCloche {
+  from { transform: translate(0, 0) rotate(0); }
+  to { transform: translate(84px, -44px) rotate(26deg); }
+}
+
+.tk-steam {
+  animation: tkSteam 2.4s ease-in-out infinite both;
+}
+
+@keyframes tkSteam {
+  0% { transform: translateY(8px); opacity: 0; }
+  35% { opacity: 0.85; }
+  100% { transform: translateY(-16px); opacity: 0; }
+}
+
+.tk-pop {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: tkPop 0.5s cubic-bezier(0.2, 1.7, 0.4, 1) both;
+}
+
+@keyframes tkPop {
+  from { transform: scale(0); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .tk-meridian, .tk-orbit, .tk-twinkle, .tk-card-wob, .tk-shine, .tk-print, .tk-stamp, .tk-bag, .tk-pop { animation: none; }
+  .tk-cloche { animation: none; transform: translate(84px, -44px) rotate(26deg); }
+  .tk-steam { animation: none; opacity: 0.7; }
   .tk-ember { display: none; }
   .tk-wobble { animation: none; }
   .tk-flash, .tk-count-ring { display: none; }
