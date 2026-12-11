@@ -152,6 +152,10 @@ const DEFAULT_PENALTIES = {
 // third. If their score puts them there, the next person moves up.
 const NO_PODIUM = ["Sam"];
 
+// Pitches first, ahead of the wheel. The wheel orders everyone else.
+const FIRST_UP = ["Sam", "Sammy"];
+const goesFirst = (name) => FIRST_UP.some((f) => f.toLowerCase() === name.trim().toLowerCase());
+
 const revealedKey = (sid) => `tk_revealed_${sid}`;
 // v2: lists saved under the first key could have been overwritten with the
 // names of an older session, so those are left behind.
@@ -1077,9 +1081,10 @@ function PenaltyInput({ name, onSave }) {
 }
 
 /* ─── SPIN WHEEL ─────────────────────────────────────────────── */
-function SpinWheel({ names, onComplete }) {
+// `first` are already placed at the front of the order; the wheel picks from `names`.
+function SpinWheel({ names, first = [], onComplete }) {
   const canvasRef = useRef(null);
-  const [orderedNames, setOrderedNames] = useState([]);
+  const [orderedNames, setOrderedNames] = useState(first);
   const [remaining, setRemaining] = useState(names);
   const [spinning, setSpinning] = useState(false);
   const [currentAngle, setCurrentAngle] = useState(0);
@@ -1097,7 +1102,7 @@ function SpinWheel({ names, onComplete }) {
 
   useEffect(() => {
     if (remaining.length > 0 && !spinning && !selectedName) {
-      const timer = setTimeout(() => spinOnce(), orderedNames.length === 0 ? 500 : 1200);
+      const timer = setTimeout(() => spinOnce(), orderedNames.length === first.length ? 500 : 1200);
       return () => clearTimeout(timer);
     }
     if (remaining.length === 0 && !spinning && !done) {
@@ -3203,7 +3208,8 @@ export default function VibeShowdown() {
   /* ═══════════════════════════════════════════════════════════════
      PHASE: SPIN — Wheel determines presentation order (CEO only)
   ═══════════════════════════════════════════════════════════════ */
-  if (phase === "spin")
+  if (phase === "spin") {
+    const wheelFirst = [...claimedVoters].filter(goesFirst);
     return (
       <div style={S.root}>
         <StarBg />
@@ -3215,14 +3221,17 @@ export default function VibeShowdown() {
               The Wheel of Misfortune
             </h1>
             <p style={{ color: "rgba(255,250,208,0.45)", fontSize: 13, margin: "10px 0 0", fontFamily: "var(--font-mono)", letterSpacing: 1 }}>
-              IT PICKS WHO GOES NEXT. NO SWAPS. NO MERCY.
+              {wheelFirst.length > 0
+                ? `${wheelFirst.join(" & ").toUpperCase()} GOES FIRST. THE WHEEL PICKS EVERYONE AFTER. NO SWAPS.`
+                : "IT PICKS WHO GOES NEXT. NO SWAPS. NO MERCY."}
             </p>
           </div>
           {/* The host is on the wheel too: he pitches like everyone else. */}
-          <SpinWheel names={[...claimedVoters]} onComplete={onWheelComplete} />
+          <SpinWheel names={[...claimedVoters].filter((n) => !goesFirst(n))} first={wheelFirst} onComplete={onWheelComplete} />
         </div>
       </div>
     );
+  }
 
   /* ═══════════════════════════════════════════════════════════════
      PHASE: VOTING — One candidate at a time, everyone votes together
